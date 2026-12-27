@@ -300,6 +300,56 @@ TEST(exec_utrunc_s) {
     teardown(&cpu);
 }
 
+/* Out-of-range and NaN inputs saturate as the ISA defines, on every host. */
+TEST(exec_float_to_int_edges) {
+    enum { ROUND = 0x8A3100, TRUNC = 0x9A3100, UTRUNC = 0xEA3100 }; /* a3, f1, 0 */
+    static const struct { uint32_t insn, in, out; } cases[] = {
+        {ROUND,  0x40200000u, 2},           /*  2.5: ties to even */
+        {ROUND,  0x40600000u, 4},           /*  3.5 */
+        {ROUND,  0xC0200000u, 0xFFFFFFFEu}, /* -2.5 */
+        {ROUND,  0x7FC00000u, 0x7FFFFFFFu}, /* NaN */
+        {TRUNC,  0x7FC00000u, 0x7FFFFFFFu},
+        {TRUNC,  0x4F000000u, 0x7FFFFFFFu}, /* 2^31 */
+        {TRUNC,  0xCF000000u, 0x80000000u}, /* -2^31 */
+        {TRUNC,  0xFF800000u, 0x80000000u}, /* -inf */
+        {UTRUNC, 0x4F000000u, 0x80000000u},
+        {UTRUNC, 0x4F800000u, 0xFFFFFFFFu}, /* 2^32 */
+        {UTRUNC, 0x7FC00000u, 0xFFFFFFFFu},
+        {UTRUNC, 0xC1800000u, 0xFFFFFFF0u}, /* -16.0 */
+        {UTRUNC, 0xFF800000u, 0x80000000u},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        xtensa_cpu_t cpu; setup(&cpu);
+        memcpy(&cpu.fr[1], &cases[i].in, 4);
+        put_insn3(&cpu, BASE, cases[i].insn);
+        xtensa_step(&cpu);
+        ASSERT_EQ(ar_read(&cpu, 3), cases[i].out);
+        teardown(&cpu);
+    }
+}
+
+/* (1 + 2^-12)^2 - (1 + 2^-11) is exactly 2^-24, but 0 if the product is
+ * rounded before the addition. */
+TEST(exec_madd_msub_round_once) {
+    static const struct { uint32_t insn, acc, out; } cases[] = {
+        {0x4A1230, 0xBF801000u, 0x33800000u}, /* madd.s f1, f2, f3 */
+        {0x5A1230, 0x3F801000u, 0xB3800000u}, /* msub.s f1, f2, f3 */
+    };
+    for (unsigned i = 0; i < 2; i++) {
+        xtensa_cpu_t cpu; setup(&cpu);
+        const uint32_t factor = 0x3F800800u;
+        uint32_t result;
+        memcpy(&cpu.fr[1], &cases[i].acc, 4);
+        memcpy(&cpu.fr[2], &factor, 4);
+        memcpy(&cpu.fr[3], &factor, 4);
+        put_insn3(&cpu, BASE, cases[i].insn);
+        xtensa_step(&cpu);
+        memcpy(&result, &cpu.fr[1], 4);
+        ASSERT_EQ(result, cases[i].out);
+        teardown(&cpu);
+    }
+}
+
 TEST(exec_trunc_s_scale) {
     xtensa_cpu_t cpu; setup(&cpu);
     set_fr(&cpu, 2, 3.75f);
@@ -660,6 +710,8 @@ void run_fp_arith_tests(void) {
     RUN_TEST(exec_trunc_s_negative);
     RUN_TEST(exec_trunc_s_scale);
     RUN_TEST(exec_round_s);
+    RUN_TEST(exec_float_to_int_edges);
+    RUN_TEST(exec_madd_msub_round_once);
     RUN_TEST(exec_floor_s);
     RUN_TEST(exec_ceil_s);
     RUN_TEST(exec_ufloat_s);

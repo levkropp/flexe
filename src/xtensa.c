@@ -1664,6 +1664,22 @@ static const uint32_t fp_const_table[16] = {
 };
 
 /* Execute FP0 (op0=0, op1=10): arithmetic, conversions, FP1OP */
+/* Float to integer with the ISA's saturation: NaN converts like positive
+ * overflow. A C cast is undefined out of range, and x86-64 and ARM64 hosts
+ * disagree about the result. `val` is already rounded to an integer. */
+static uint32_t fp_to_i32(float val) {
+    if (isnan(val) || val >= 0x1p31f) return 0x7FFFFFFFu;
+    if (val < -0x1p31f) return 0x80000000u;
+    return (uint32_t)(int32_t)val;
+}
+
+/* UTRUNC.S saturates high at 2^32 but converts negatives as signed. */
+static uint32_t fp_to_u32(float val) {
+    if (isnan(val) || val >= 0x1p32f) return 0xFFFFFFFFu;
+    if (val < 0.0f) return fp_to_i32(val);
+    return (uint32_t)val;
+}
+
 static void exec_fp0(xtensa_cpu_t *cpu, uint32_t insn) {
     int op2 = XT_OP2(insn);
     int r = XT_R(insn);
@@ -1680,36 +1696,38 @@ static void exec_fp0(xtensa_cpu_t *cpu, uint32_t insn) {
     case 2: /* MUL.S */
         cpu->fr[r] = cpu->fr[s] * cpu->fr[t];
         break;
+    /* MADD.S/MSUB.S round once. Written as a * b + c, whether the host fuses
+     * them depends on its compiler and ISA. */
     case 4: /* MADD.S */
-        cpu->fr[r] = cpu->fr[r] + (cpu->fr[s] * cpu->fr[t]);
+        cpu->fr[r] = fmaf(cpu->fr[s], cpu->fr[t], cpu->fr[r]);
         break;
     case 5: /* MSUB.S */
-        cpu->fr[r] = cpu->fr[r] - (cpu->fr[s] * cpu->fr[t]);
+        cpu->fr[r] = fmaf(-cpu->fr[s], cpu->fr[t], cpu->fr[r]);
         break;
     case 6: /* MADDN.S: fused multiply-add, forced round-to-nearest */
         cpu->fr[r] = fmaf(cpu->fr[s], cpu->fr[t], cpu->fr[r]);
         break;
     case 7: /* DIVN.S: final marker in the collapsed divide sequence */
         break;
-    case 8: { /* ROUND.S: ar[r] = (int32_t)roundf(fr[s] * 2^t) */
+    case 8: { /* ROUND.S: ar[r] = fr[s] * 2^t, nearest, ties to even */
         float val = cpu->fr[s];
         if (t) val = val * (float)(1u << t);
-        ar_write(cpu, r, (uint32_t)(int32_t)roundf(val));
+        ar_write(cpu, r, fp_to_i32(rintf(val)));
     } break;
     case 9: { /* TRUNC.S: ar[r] = (int32_t)truncf(fr[s] * 2^t) */
         float val = cpu->fr[s];
         if (t) val = val * (float)(1u << t);
-        ar_write(cpu, r, (uint32_t)(int32_t)truncf(val));
+        ar_write(cpu, r, fp_to_i32(truncf(val)));
     } break;
     case 10: { /* FLOOR.S: ar[r] = (int32_t)floorf(fr[s] * 2^t) */
         float val = cpu->fr[s];
         if (t) val = val * (float)(1u << t);
-        ar_write(cpu, r, (uint32_t)(int32_t)floorf(val));
+        ar_write(cpu, r, fp_to_i32(floorf(val)));
     } break;
     case 11: { /* CEIL.S: ar[r] = (int32_t)ceilf(fr[s] * 2^t) */
         float val = cpu->fr[s];
         if (t) val = val * (float)(1u << t);
-        ar_write(cpu, r, (uint32_t)(int32_t)ceilf(val));
+        ar_write(cpu, r, fp_to_i32(ceilf(val)));
     } break;
     case 12: { /* FLOAT.S: fr[r] = (float)(int32_t)ar[s] * 2^(-t) */
         float val = (float)(int32_t)ar_read(cpu, s);
@@ -1724,7 +1742,7 @@ static void exec_fp0(xtensa_cpu_t *cpu, uint32_t insn) {
     case 14: { /* UTRUNC.S: ar[r] = (uint32_t)(fr[s] * 2^t) */
         float val = cpu->fr[s];
         if (t) val = val * (float)(1u << t);
-        ar_write(cpu, r, (uint32_t)val);
+        ar_write(cpu, r, fp_to_u32(truncf(val)));
     } break;
     case 15: /* FP1OP: sub-dispatch on t */
         switch (t) {
