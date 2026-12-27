@@ -564,8 +564,8 @@ static int classify_for_jit(uint32_t insn, int ilen) {
         case 2: /* RST2 */
             switch (op2) {
             case 8: return 0;  /* MULL */
-            case 6: return 0;  /* SALT */
-            case 7: return 0;  /* SALTU */
+            case 6: return 0;  /* SALTU */
+            case 7: return 0;  /* SALT */
             case 10: return 0; /* MULUH */
             case 11: return 0; /* MULSH */
             case 13: case 14: case 15:
@@ -2290,7 +2290,7 @@ static int jit_compile_insn(emit_t *e, xtensa_cpu_t *cpu, int wb4, uint32_t insn
 
         case 2: { /* RST2 */
             switch (op2) {
-            case 6: { /* SALT: ar = (int32)as < (int32)at ? 1 : 0 */
+            case 7: { /* SALT: ar = (int32)as < (int32)at ? 1 : 0 */
                 ra_load_ar(e, ra,RAX, wb4, s);
                 ra_load_ar(e, ra,RBX, wb4, t);
                 emit_cmp_reg32(e, RAX, RBX);
@@ -2304,7 +2304,7 @@ static int jit_compile_insn(emit_t *e, xtensa_cpu_t *cpu, int wb4, uint32_t insn
                 ra_store_ar(e, ra,RAX, wb4, r);
                 return 1;
             }
-            case 7: { /* SALTU: ar = as < at ? 1 : 0 (unsigned) */
+            case 6: { /* SALTU: ar = as < at ? 1 : 0 (unsigned) */
                 ra_load_ar(e, ra,RAX, wb4, s);
                 ra_load_ar(e, ra,RBX, wb4, t);
                 emit_cmp_reg32(e, RAX, RBX);

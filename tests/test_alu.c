@@ -460,38 +460,36 @@ TEST(exec_break_n_stops_batch_at_the_debug_boundary) {
     teardown(&cpu);
 }
 
-/* ===== SALT / SALTU ===== */
+/* ===== SALT / SALTU =====
+ * Encodings are GNU as output for the ESP32-S3: salt is op2=7, saltu op2=6.
+ * GCC emits both for ordinary comparisons there. */
 
-TEST(exec_salt_less) {
+static uint32_t run_set_less(uint32_t insn, uint32_t a4, uint32_t a5) {
     xtensa_cpu_t cpu; setup(&cpu);
-    /* SALT a3, a4, a5: op2=6, op1=2 */
-    put_insn3(&cpu, BASE, rrr(6, 2, 3, 4, 5));
-    ar_write(&cpu, 4, (uint32_t)-10);
-    ar_write(&cpu, 5, 5);
+    put_insn3(&cpu, BASE, insn);
+    ar_write(&cpu, 3, 0xAAAAAAAAu);
+    ar_write(&cpu, 4, a4);
+    ar_write(&cpu, 5, a5);
     xtensa_step(&cpu);
-    ASSERT_EQ(ar_read(&cpu, 3), 1); /* -10 < 5 signed */
+    uint32_t result = ar_read(&cpu, 3);
     teardown(&cpu);
+    return result;
 }
 
-TEST(exec_salt_equal) {
-    xtensa_cpu_t cpu; setup(&cpu);
-    put_insn3(&cpu, BASE, rrr(6, 2, 3, 4, 5));
-    ar_write(&cpu, 4, 5);
-    ar_write(&cpu, 5, 5);
-    xtensa_step(&cpu);
-    ASSERT_EQ(ar_read(&cpu, 3), 0); /* not strictly less */
-    teardown(&cpu);
+TEST(exec_salt_is_signed) {
+    const uint32_t salt = 0x723450; /* salt a3, a4, a5 */
+    ASSERT_EQ(run_set_less(salt, (uint32_t)-10, 5), 1);
+    ASSERT_EQ(run_set_less(salt, 5, (uint32_t)-10), 0);
+    ASSERT_EQ(run_set_less(salt, 0x80000000u, 0x7FFFFFFFu), 1);
+    ASSERT_EQ(run_set_less(salt, 5, 5), 0);
 }
 
-TEST(exec_saltu_unsigned) {
-    xtensa_cpu_t cpu; setup(&cpu);
-    /* SALTU: op2=7, op1=2 */
-    put_insn3(&cpu, BASE, rrr(7, 2, 3, 4, 5));
-    ar_write(&cpu, 4, 5);
-    ar_write(&cpu, 5, 0xFFFFFFFF); /* large unsigned */
-    xtensa_step(&cpu);
-    ASSERT_EQ(ar_read(&cpu, 3), 1); /* 5 < 0xFFFFFFFF unsigned */
-    teardown(&cpu);
+TEST(exec_saltu_is_unsigned) {
+    const uint32_t saltu = 0x623450; /* saltu a3, a4, a5 */
+    ASSERT_EQ(run_set_less(saltu, 5, 0xFFFFFFFFu), 1);
+    ASSERT_EQ(run_set_less(saltu, 0xFFFFFFFFu, 5), 0);
+    ASSERT_EQ(run_set_less(saltu, 0x7FFFFFFFu, 0x80000000u), 1);
+    ASSERT_EQ(run_set_less(saltu, 5, 5), 0);
 }
 
 /* ===== MULL / MULUH / MULSH ===== */
@@ -753,9 +751,8 @@ void run_alu_tests(void) {
     RUN_TEST(exec_ill);
     RUN_TEST(exec_break);
     RUN_TEST(exec_break_n_stops_batch_at_the_debug_boundary);
-    RUN_TEST(exec_salt_less);
-    RUN_TEST(exec_salt_equal);
-    RUN_TEST(exec_saltu_unsigned);
+    RUN_TEST(exec_salt_is_signed);
+    RUN_TEST(exec_saltu_is_unsigned);
     RUN_TEST(exec_mull_basic);
     RUN_TEST(exec_mull_overflow);
     RUN_TEST(exec_muluh);

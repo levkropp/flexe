@@ -334,8 +334,8 @@ static int disasm_qrst(uint32_t insn, uint32_t pc, char *buf, int bufsize) {
         case 2: EMIT("orb\tb%d, b%d, b%d", r, s, t); break;
         case 3: EMIT("orbc\tb%d, b%d, b%d", r, s, t); break;
         case 4: EMIT("xorb\tb%d, b%d, b%d", r, s, t); break;
-        case 6: EMIT("salt\ta%d, a%d, a%d", r, s, t); break;
-        case 7: EMIT("saltu\ta%d, a%d, a%d", r, s, t); break;
+        case 6: EMIT("saltu\ta%d, a%d, a%d", r, s, t); break;
+        case 7: EMIT("salt\ta%d, a%d, a%d", r, s, t); break;
         case 8: EMIT("mull\ta%d, a%d, a%d", r, s, t); break;
         case 10: EMIT("muluh\ta%d, a%d, a%d", r, s, t); break;
         case 11: EMIT("mulsh\ta%d, a%d, a%d", r, s, t); break;

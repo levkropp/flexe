@@ -1947,11 +1947,11 @@ void exec_qrst_registers(xtensa_cpu_t *cpu, uint32_t insn) {
             { int val = ((cpu->br >> s) & 1) ^ ((cpu->br >> t) & 1);
               cpu->br = (cpu->br & ~(1u << r)) | ((uint32_t)val << r);
             } break;
-        case 6: /* SALT */
-            ar_write(cpu, r, (int32_t)ar_read(cpu, s) < (int32_t)ar_read(cpu, t) ? 1 : 0);
-            break;
-        case 7: /* SALTU */
+        case 6: /* SALTU */
             ar_write(cpu, r, ar_read(cpu, s) < ar_read(cpu, t) ? 1 : 0);
+            break;
+        case 7: /* SALT */
+            ar_write(cpu, r, (int32_t)ar_read(cpu, s) < (int32_t)ar_read(cpu, t) ? 1 : 0);
             break;
         case 8: /* MULL */
             ar_write(cpu, r, ar_read(cpu, s) * ar_read(cpu, t));
