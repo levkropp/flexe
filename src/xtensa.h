@@ -252,6 +252,27 @@ static inline bool xtensa_sync_encoding_valid(uint32_t insn) {
     }
 }
 
+/* MAC16 (op0 = 4). op2 selects the operand sources and the parallel load:
+ *   0/1 DD with LDINC/LDDEC   2 DD   3 AD
+ *   4/5 DA with LDINC/LDDEC   6 DA   7 AA   8/9 LDINC/LDDEC alone
+ * op1[3:2] selects UMUL (AA only), MUL, MULA (the only form with a parallel
+ * load) or MULS. Unused r/s/t bits are zero; on the ESP32-S3, nonzero ones
+ * belong to its EE.* vector instructions. */
+static inline bool xtensa_mac16_encoding_valid(uint32_t insn) {
+    unsigned op = XT_OP1(insn) >> 2;
+    unsigned r = XT_R(insn), s = XT_S(insn), t = XT_T(insn);
+    switch (XT_OP2(insn)) {
+    case 0: case 1: return op == 2 && !(r & 8u) && !(t & ~4u);
+    case 2: return op != 0 && !(r & ~4u) && s == 0 && !(t & ~4u);
+    case 3: return op != 0 && r == 0 && !(t & ~4u);
+    case 4: case 5: return op == 2 && !(r & 8u);
+    case 6: return op != 0 && !(r & ~4u) && s == 0;
+    case 7: return r == 0;
+    case 8: case 9: return XT_OP1(insn) == 0 && !(r & ~3u) && t == 0;
+    default: return false;
+    }
+}
+
 /* CALL format fields */
 #define XT_N(i)         (((i) >> 4) & 0x3)
 #define XT_OFFSET18(i)  (((i) >> 6) & 0x3FFFF)

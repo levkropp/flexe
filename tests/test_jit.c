@@ -2840,13 +2840,13 @@ TEST(test_jit_rsr_wsr_mac16_state) {
         XT_SR_MR0, XT_SR_MR1, XT_SR_MR2, XT_SR_MR3,
     };
     static const uint32_t value[] = {
-        0x11223344u, 0xA5A5FE7Bu,
+        0x11223344u, 0xA5A57EFBu,
         0x01020304u, 0x55667788u, 0x89ABCDEFu, 0xDEADBEEFu,
     };
 
     /* These are ordinary architectural context-save fields. Exercise every
      * write followed by its matching read in one compiled block; ACCHI also
-     * proves that the JIT applies the interpreter's eight-bit write mask. */
+     * proves that the JIT keeps eight bits and sign-extends them on read. */
     uint32_t pc = BASE;
     for (unsigned i = 0; i < sizeof(sr) / sizeof(sr[0]); i++) {
         ar_write(&cpu, 2 + (int)i, value[i]);

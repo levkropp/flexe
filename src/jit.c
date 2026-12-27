@@ -2413,6 +2413,10 @@ static int jit_compile_insn(emit_t *e, xtensa_cpu_t *cpu, int wb4, uint32_t insn
                 default: return 0; /* Unknown SR: fall back */
                 }
                 emit_load_cpu32(e, RAX, off);
+                if (sr_num == XT_SR_ACCHI) { /* eight bits, read sign-extended */
+                    emit_shl_reg32_imm(e, RAX, 24);
+                    emit_sar_reg32_imm(e, RAX, 24);
+                }
                 if (sr_num == XT_SR_CCOUNT) {
                     /* CCOUNT advances once per guest instruction. The hook
                      * charges a native run only after it returns, so a read

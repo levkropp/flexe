@@ -400,7 +400,7 @@ uint32_t sr_read(const xtensa_cpu_t *cpu, int sr) {
     case XT_SR_LITBASE:     return cpu->litbase;
     case XT_SR_SCOMPARE1:   return cpu->scompare1;
     case XT_SR_ACCLO:       return cpu->acclo;
-    case XT_SR_ACCHI:       return cpu->acchi;
+    case XT_SR_ACCHI:       return (uint32_t)(int32_t)(int8_t)cpu->acchi;
     case XT_SR_MR0:         return cpu->mr[0];
     case XT_SR_MR1:         return cpu->mr[1];
     case XT_SR_MR2:         return cpu->mr[2];
@@ -880,15 +880,17 @@ static inline unsigned window_operand_need(const xtensa_cpu_t *cpu,
     case 3: /* LSI/SSI/LSIU/SSIU: only the AR base is integer */
         return s >> 2;
 
-    case 4: { /* MAC16: r names an accumulator/MR, not AR */
-        if ((op2 & 0xCu) == 8u) return window_need2(s, t);
-        switch ((op2 >> 2) & 3u) {
-        case 0: return window_need2(s, t); /* AA */
-        case 1: return s >> 2;             /* AD */
-        case 2: return t >> 2;             /* DA */
-        default: return 0;                 /* DD */
+    case 4: /* MAC16: r and the D operands name MRs, not ARs */
+        if (!xtensa_mac16_encoding_valid(insn)) return 0;
+        switch (op2) {
+        case 0: case 1: return s >> 2;             /* DD + LDINC/LDDEC */
+        case 3: return s >> 2;                     /* AD */
+        case 4: case 5: return window_need2(s, t); /* DA + LDINC/LDDEC */
+        case 6: return t >> 2;                     /* DA */
+        case 7: return window_need2(s, t);         /* AA */
+        case 8: case 9: return s >> 2;             /* LDINC/LDDEC */
+        default: return 0;                         /* DD */
         }
-    }
 
     case 5: /* CALLn writes a0/a4/a8/a12 */
         return XT_N(insn);
@@ -2986,69 +2988,44 @@ void exec_mac16(xtensa_cpu_t *cpu, uint32_t insn) {
     int s = XT_S(insn);
     int t = XT_T(insn);
 
-    /* LDDEC / LDINC: op2=4,5 with op1=0 */
-    if (op2 == 4 && (op1 & 0xC) == 0) {
-        /* LDDEC: mr[r/4] = mem32[as]; as -= 4 */
-        uint32_t addr = ar_read(cpu, s);
-        cpu->mr[r >> 2] = mem_read32(cpu->mem, addr);
-        ar_write(cpu, s, addr - 4);
-        return;
-    }
-    if (op2 == 5 && (op1 & 0xC) == 0) {
-        /* LDINC: mr[r/4] = mem32[as]; as += 4 */
-        uint32_t addr = ar_read(cpu, s);
-        cpu->mr[r >> 2] = mem_read32(cpu->mem, addr);
-        ar_write(cpu, s, addr + 4);
-        return;
-    }
+    /* xtensa_mac16_encoding_valid() describes op2 and op1[3:2]. op1[1:0] picks
+     * halves: bit 0 takes the high half of the first operand, bit 1 of the
+     * second. A D operand is m0/m1 in r[2] when first, m2/m3 in t[2] when
+     * second; a load writes the MR in r[1:0]. */
+    if (!xtensa_mac16_encoding_valid(insn)) return;
+    enum { MAC_UMUL, MAC_MUL, MAC_MULA, MAC_MULS };
+    int op = op1 >> 2;
+    bool multiply = op2 <= 7;
+    bool load = !(op2 & 2) && op2 != 7;
 
-    /* Get source registers based on op2[3:2] */
-    uint32_t src1, src2;
-    int reg_mode = (op2 >> 2) & 3;
-    switch (reg_mode) {
-    case 0: /* AA */ src1 = ar_read(cpu, s); src2 = ar_read(cpu, t); break;
-    case 1: /* AD */ src1 = ar_read(cpu, s); src2 = cpu->mr[t >> 1]; break;
-    case 2: /* DA */ src1 = cpu->mr[s >> 1]; src2 = ar_read(cpu, t); break;
-    case 3: /* DD */ src1 = cpu->mr[s >> 1]; src2 = cpu->mr[t >> 1]; break;
-    default: return;
-    }
+    if (multiply) {
+        uint32_t src1 = op2 == 3 || op2 == 7 ? ar_read(cpu, s)
+                                             : cpu->mr[(r >> 2) & 1];
+        uint32_t src2 = op2 >= 4 ? ar_read(cpu, t)
+                                 : cpu->mr[2 + ((t >> 2) & 1)];
+        int32_t h1 = mac16_half(src1, op1 & 1);
+        int32_t h2 = mac16_half(src2, op1 & 2);
+        int64_t acc = mac16_get_acc(cpu);
 
-    /* Get half-select from op1[1:0] */
-    int sel = op1 & 3;
-    int32_t h1 = mac16_half(src1, sel >> 1);
-    int32_t h2 = mac16_half(src2, sel & 1);
-
-    /* Operation from op1[3:2] */
-    int op = (op1 >> 2) & 3;
-    int64_t acc = mac16_get_acc(cpu);
-    int64_t product;
-
-    if (op == 3) {
-        /* UMUL: unsigned */
-        product = (int64_t)((uint32_t)(uint16_t)h1 * (uint32_t)(uint16_t)h2);
-        acc = product;
-    } else {
-        product = (int64_t)h1 * (int64_t)h2;
         switch (op) {
-        case 0: acc = product; break;    /* MUL */
-        case 1: acc += product; break;   /* MULA */
-        case 2: acc -= product; break;   /* MULS */
+        case MAC_UMUL:
+            acc = (int64_t)((uint32_t)(uint16_t)h1 * (uint32_t)(uint16_t)h2);
+            break;
+        case MAC_MUL:  acc = (int64_t)h1 * h2; break;
+        case MAC_MULA: acc += (int64_t)h1 * h2; break;
+        case MAC_MULS: acc -= (int64_t)h1 * h2; break;
         }
+        mac16_set_acc(cpu, acc);
     }
-    mac16_set_acc(cpu, acc);
 
-    /* Combined load for op2=8-11: MULA.xx.yy.LDDEC/LDINC */
-    if ((op2 & 0xC) == 8) {
-        uint32_t addr = ar_read(cpu, s);
-        cpu->mr[r >> 2] = mem_read32(cpu->mem, addr);
-        if (op2 & 1)
-            ar_write(cpu, s, addr + 4); /* LDINC */
-        else
-            ar_write(cpu, s, addr - 4); /* LDDEC */
+    /* The base register moves before the access, and the multiply above has
+     * already consumed the old MR and AR values. */
+    if (load) {
+        uint32_t addr = ar_read(cpu, s) + ((op2 & 1) ? (uint32_t)-4 : 4u);
+        cpu->mr[r & 3] = mem_read32(cpu->mem, addr);
+        ar_write(cpu, s, addr);
     }
 }
-
-
 
 /* ===== Main step function (always-inlined into xtensa_run hot loop) ===== */
 /* local_cc accumulates cycle_count in a register and is flushed to the CPU

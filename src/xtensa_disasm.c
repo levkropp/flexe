@@ -935,57 +935,31 @@ int xtensa_disasm(const xtensa_cpu_t *cpu, uint32_t addr, char *buf, int bufsize
         }
         return 3;
 
-    case 4: /* MAC16 */
-        { int op1 = XT_OP1(insn);
-          int op2 = XT_OP2(insn);
-          int r = XT_R(insn);
-          int s = XT_S(insn);
-          (void)XT_T(insn); /* t not used directly in MAC16 disasm */
-          /* MAC16 has complex encoding. For disasm, just show the raw fields. */
-          /* The qq suffix comes from op1[1:0]: 00=LL, 01=HL, 10=LH, 11=HH */
-          static const char *qq[4] = {"ll", "hl", "lh", "hh"};
-          const char *q = qq[op1 & 3];
-          /* op2[1:0] selects the operation type */
+    case 4: /* MAC16: see exec_mac16() for the field layout */
+        { static const char *const ops[4] = {"umul", "mul", "mula", "muls"};
+          static const char *const halves[4] = {"ll", "hl", "lh", "hh"};
+          int op1 = XT_OP1(insn), op2 = XT_OP2(insn);
+          int r = XT_R(insn), s = XT_S(insn), t = XT_T(insn);
+          int op = op1 >> 2, mx = (r >> 2) & 1, my = 2 + ((t >> 2) & 1);
+          const char *q = halves[op1 & 3];
+          const char *step = (op2 & 1) ? "lddec" : "ldinc";
+
+          if (!xtensa_mac16_encoding_valid(insn)) {
+              EMIT("??mac16 op2=%d op1=%d", op2, op1);
+              return 3;
+          }
           switch (op2) {
-          case 0: /* MACID group */
-          case 1:
-          case 2:
-          case 3:
-              /* Simplified: show as generic MAC16 */
-              EMIT("mac16\top2=%d, op1=%d", op2, op1);
+          case 0: case 1:
+              EMIT("mula.dd.%s.%s\tm%d, a%d, m%d, m%d", q, step, r & 3, s, mx, my);
               break;
-          case 4: /* MACI */
-              if (op1 == 0) EMIT("lddec\tm%d, a%d", r >> 2, s);
-              else EMIT("mac16.4\top1=%d", op1);
+          case 2: EMIT("%s.dd.%s\tm%d, m%d", ops[op], q, mx, my); break;
+          case 3: EMIT("%s.ad.%s\ta%d, m%d", ops[op], q, s, my); break;
+          case 4: case 5:
+              EMIT("mula.da.%s.%s\tm%d, a%d, m%d, a%d", q, step, r & 3, s, mx, t);
               break;
-          case 5: /* MACC */
-              if (op1 == 0) EMIT("ldinc\tm%d, a%d", r >> 2, s);
-              else EMIT("mac16.5\top1=%d", op1);
-              break;
-          case 8: /* MULA.DA.*.LDDEC */
-              EMIT("mula.da.%s.lddec\tm%d, a%d", q, r >> 2, s);
-              break;
-          case 9: /* MULA.DA.*.LDINC */
-              EMIT("mula.da.%s.ldinc\tm%d, a%d", q, r >> 2, s);
-              break;
-          case 10: /* MULA.DD.*.LDDEC */
-              EMIT("mula.dd.%s.lddec\tm%d, a%d", q, r >> 2, s);
-              break;
-          case 11: /* MULA.DD.*.LDINC */
-              EMIT("mula.dd.%s.ldinc\tm%d, a%d", q, r >> 2, s);
-              break;
-          default:
-              /* Simple MAC16 ops */
-              { const char *ops[] = {"mul", "mula", "muls", "umul"};
-                const char *src[] = {"aa", "ad", "da", "dd"};
-                int src_sel = (op2 >> 2) & 3;
-                int op_sel = (op1 >> 2) & 3;
-                if (src_sel < 4 && op_sel < 4)
-                    EMIT("%s.%s.%s", ops[op_sel], src[src_sel], q);
-                else
-                    EMIT("mac16\t0x%06x", insn);
-              }
-              break;
+          case 6: EMIT("%s.da.%s\tm%d, a%d", ops[op], q, mx, t); break;
+          case 7: EMIT("%s.aa.%s\ta%d, a%d", ops[op], q, s, t); break;
+          default: EMIT("%s\tm%d, a%d", step, r & 3, s); break;
           }
         }
         return 3;
