@@ -3094,7 +3094,8 @@ static inline int32_t mac16_half(uint32_t val, int hi) {
 }
 
 static inline int64_t mac16_get_acc(const xtensa_cpu_t *cpu) {
-    return ((int64_t)(int8_t)cpu->acchi << 32) | (uint64_t)cpu->acclo;
+    uint64_t high = (uint64_t)(int64_t)(int8_t)cpu->acchi;
+    return (int64_t)(high << 32 | cpu->acclo);
 }
 
 static inline void mac16_set_acc(xtensa_cpu_t *cpu, int64_t val) {

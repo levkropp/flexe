@@ -116,6 +116,23 @@ TEST(exec_mac16_rejects_nonzero_reserved_field) {
     teardown(&cpu);
 }
 
+/* Adding to a negative accumulator sign-extends its upper byte. */
+TEST(exec_mac16_accumulates_onto_negative) {
+    xtensa_cpu_t cpu;
+    mac16_setup(&cpu);
+    cpu.acclo = 0xFFFFFFF0u; /* -16 */
+    cpu.acchi = 0xFFu;
+    put_insn3(&cpu, BASE, 0x780234); /* mula.aa.ll a2, a3: -14 */
+    xtensa_step(&cpu);
+    ASSERT_EQ(cpu.acclo, (uint32_t)-30);
+    ASSERT_EQ(cpu.acchi, 0xFFu);
+    put_insn3(&cpu, BASE + 3u, 0x7F0234); /* muls.aa.hh a2, a3: 15 */
+    xtensa_step(&cpu);
+    ASSERT_EQ(cpu.acclo, (uint32_t)-45);
+    ASSERT_EQ(cpu.acchi, 0xFFu);
+    teardown(&cpu);
+}
+
 TEST(exec_acc_overflow_40bit) {
     xtensa_cpu_t cpu; mac16_setup(&cpu);
     cpu.acclo = 0xFFFFFFF0;
@@ -140,5 +157,6 @@ void run_mac16_tests(void) {
     RUN_TEST(exec_mac16_loads_update_base_first);
     RUN_TEST(exec_mac16_multiply_with_load);
     RUN_TEST(exec_mac16_rejects_nonzero_reserved_field);
+    RUN_TEST(exec_mac16_accumulates_onto_negative);
     RUN_TEST(exec_acc_overflow_40bit);
 }
