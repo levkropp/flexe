@@ -848,8 +848,8 @@ static inline unsigned window_operand_need(const xtensa_cpu_t *cpu,
             return (op2 == 0 || op2 == 1 || op2 == 4 || op2 == 5)
                  ? window_need2(s, t) : 0;
 
-        case 9: /* L32E/S32E: r is the displacement */
-            return (op2 == 0 || op2 == 4) ? window_need2(s, t) : 0;
+        case 9: /* L32E/S32E/S32NB: r is the displacement */
+            return (op2 == 0 || op2 == 4 || op2 == 5) ? window_need2(s, t) : 0;
 
         case 10: /* FP0 */
             if (op2 >= 8 && op2 <= 11) return r >> 2;
@@ -2515,7 +2515,7 @@ bool exec_qrst(xtensa_cpu_t *cpu, uint32_t insn) {
         }
         break;
 
-    case 9: /* LSC4: L32E, S32E */
+    case 9: /* LSC4: L32E, S32E, S32NB */
         switch (op2) {
         case 0: { /* L32E */
             uint32_t addr = ar_read(cpu, s) + (uint32_t)((int32_t)(r << 2) - 64);
@@ -2525,6 +2525,10 @@ bool exec_qrst(xtensa_cpu_t *cpu, uint32_t insn) {
             uint32_t addr = ar_read(cpu, s) + (uint32_t)((int32_t)(r << 2) - 64);
             mem_write32(cpu->mem, addr, ar_read(cpu, t));
         } break;
+        case 5: /* S32NB: non-buffered store, offset 0..60 */
+            mem_write32(cpu->mem, ar_read(cpu, s) + ((uint32_t)r << 2),
+                        ar_read(cpu, t));
+            break;
         default: break;
         }
         break;

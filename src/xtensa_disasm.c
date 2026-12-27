@@ -412,6 +412,7 @@ static int disasm_qrst(uint32_t insn, uint32_t pc, char *buf, int bufsize) {
         switch (op2) {
         case 0: EMIT("l32e\ta%d, a%d, %d", t, s, (r << 2) - 64); break;
         case 4: EMIT("s32e\ta%d, a%d, %d", t, s, (r << 2) - 64); break;
+        case 5: EMIT("s32nb\ta%d, a%d, %d", t, s, r << 2); break;
         default: EMIT("??lsc4 op2=%d", op2); break;
         }
         break;

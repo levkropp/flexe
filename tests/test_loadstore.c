@@ -334,6 +334,26 @@ TEST(ls_cache_noop) {
     teardown(&cpu);
 }
 
+/* ===== S32NB ===== */
+
+TEST(ls_s32nb_stores_word) {
+    xtensa_cpu_t cpu; setup(&cpu);
+    char text[64] = "";
+    uint32_t addr = BASE + 0x100;
+    put_insn3(&cpu, BASE, 0x592240); /* s32nb a4, a2, 8 */
+    xtensa_disasm(&cpu, BASE, text, sizeof(text));
+    ASSERT_EQ(strcmp(text, "s32nb\ta4, a2, 8"), 0);
+    ar_write(&cpu, 2, addr);
+    ar_write(&cpu, 4, 0xDEADBEEFu);
+    mem_write32(cpu.mem, addr + 4, 0x11111111u);
+    xtensa_step(&cpu);
+    ASSERT_EQ(mem_read32(cpu.mem, addr + 8), 0xDEADBEEFu);
+    ASSERT_EQ(mem_read32(cpu.mem, addr + 4), 0x11111111u);
+    ASSERT_EQ(ar_read(&cpu, 2), addr);
+    ASSERT_EQ(xtensa_window_operand_need(&cpu, 0x592240, 3), 1);
+    teardown(&cpu);
+}
+
 void run_loadstore_tests(void) {
     TEST_SUITE("Load/Store Execution");
 
@@ -348,6 +368,7 @@ void run_loadstore_tests(void) {
     RUN_TEST(ls_l16ui_zero_extends);
     RUN_TEST(ls_l16si_sign_extends);
     RUN_TEST(ls_l16si_positive);
+    RUN_TEST(ls_s32nb_stores_word);
     RUN_TEST(ls_s16i_l16ui_offset);
     RUN_TEST(ls_l32i_n_s32i_n_basic);
     RUN_TEST(ls_l32i_n_max_offset);
