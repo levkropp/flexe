@@ -492,6 +492,27 @@ TEST(exec_saltu_is_unsigned) {
     ASSERT_EQ(run_set_less(saltu, 5, 5), 0);
 }
 
+/* ===== NSA ===== */
+
+/* NSA counts redundant sign bits, so shifting left by the result leaves bits
+ * 31 and 30 different; 0 and -1 have no such shift and give 31. */
+TEST(exec_nsa_normalizes_signed) {
+    static const struct { uint32_t in, out; } cases[] = {
+        {0x00000000u, 31}, {0xFFFFFFFFu, 31}, {0x00000001u, 30},
+        {0xFFFFFFFEu, 30}, {0x0000005Bu, 24}, {0x00008000u, 15},
+        {0x0000FFFFu, 15}, {0xC8A91622u, 1},  {0x40000000u, 0},
+        {0x7FFFFFFFu, 0},  {0x80000000u, 0},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        xtensa_cpu_t cpu; setup(&cpu);
+        put_insn3(&cpu, BASE, 0x40E430); /* nsa a3, a4 */
+        ar_write(&cpu, 4, cases[i].in);
+        xtensa_step(&cpu);
+        ASSERT_EQ(ar_read(&cpu, 3), cases[i].out);
+        teardown(&cpu);
+    }
+}
+
 /* ===== MULL / MULUH / MULSH ===== */
 
 TEST(exec_mull_basic) {
@@ -753,6 +774,7 @@ void run_alu_tests(void) {
     RUN_TEST(exec_break_n_stops_batch_at_the_debug_boundary);
     RUN_TEST(exec_salt_is_signed);
     RUN_TEST(exec_saltu_is_unsigned);
+    RUN_TEST(exec_nsa_normalizes_signed);
     RUN_TEST(exec_mull_basic);
     RUN_TEST(exec_mull_overflow);
     RUN_TEST(exec_muluh);

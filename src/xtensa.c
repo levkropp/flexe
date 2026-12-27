@@ -2385,7 +2385,8 @@ bool exec_qrst(xtensa_cpu_t *cpu, uint32_t insn) {
             case 14: /* NSA: normalized shift amount */
                 { uint32_t val = ar_read(cpu, s);
                   if ((int32_t)val < 0) val = ~val;
-                  ar_write(cpu, t, val ? (uint32_t)__builtin_clz(val) : 31u);
+                  /* Redundant sign bits, not counting the sign itself. */
+                  ar_write(cpu, t, val ? (uint32_t)__builtin_clz(val) - 1u : 31u);
                 } break;
             case 15: /* NSAU: normalized shift amount unsigned */
                 { uint32_t val = ar_read(cpu, s);

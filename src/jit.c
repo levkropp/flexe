@@ -1238,7 +1238,7 @@ static uint32_t jit_nsa_helper(xtensa_cpu_t *cpu, uint32_t value,
     (void)cpu;
     (void)unused;
     if ((int32_t)value < 0) value = ~value;
-    return value ? (uint32_t)__builtin_clz(value) : 31u;
+    return value ? (uint32_t)__builtin_clz(value) - 1u : 31u;
 }
 
 static uint32_t jit_nsau_helper(xtensa_cpu_t *cpu, uint32_t value,
