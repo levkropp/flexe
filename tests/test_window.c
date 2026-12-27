@@ -732,6 +732,37 @@ TEST(overflow_vector_uses_windowstart_distance) {
     teardown(&cpu);
 }
 
+/* Every RRI8 instruction that touches a4 must fault while the window above is
+ * live, instead of using the caller register that occupies it. */
+TEST(rri8_high_register_raises_overflow) {
+    static const uint8_t ops[] = {
+        0x0, 0x1, 0x2, /* L8UI, L16UI, L32I */
+        0x4, 0x5, 0x6, /* S8I, S16I, S32I */
+        0x9, 0xA, 0xB, /* L16SI, MOVI, L32AI */
+        0xC, 0xD, 0xE, 0xF, /* ADDI, ADDMI, S32C1I, S32RI */
+    };
+    for (unsigned i = 0; i < sizeof(ops); i++) {
+        xtensa_cpu_t cpu; setup_windowed(&cpu);
+        cpu.real_window_vectors = true;
+        cpu.vecbase = BASE;
+        cpu.windowbase = 0;
+        cpu.windowstart = (1u << 0) | (1u << 1);
+        XT_PS_SET_EXCM(cpu.ps, 0);
+        ar_write(&cpu, 2, BASE + 0x1000);
+        cpu.ar[4] = 0xCAFEF00Du; /* live caller's a0 */
+
+        put_insn3(&cpu, BASE, /* op a4, a2, 0 */
+                  ((uint32_t)ops[i] << 12) | (2u << 8) | (4u << 4) | 2u);
+        xtensa_step(&cpu);
+
+        ASSERT_EQ(cpu.epc[0], BASE);
+        ASSERT_EQ(cpu.windowbase, 1);
+        ASSERT_TRUE(XT_PS_EXCM(cpu.ps));
+        ASSERT_EQ(cpu.ar[4], 0xCAFEF00Du);
+        teardown(&cpu);
+    }
+}
+
 /* An ENTRY whose destination window is live must fault before changing any
  * architectural register.  The destination of `entry a1, 32` after CALL8 is
  * physical window 2's a1 -- precisely the SP the Overflow8 vector needs in
@@ -1491,6 +1522,7 @@ void run_window_tests(void) {
     RUN_TEST(rotw_basic);
     RUN_TEST(rotw_vectors_preserve_windowstart);
     RUN_TEST(overflow_vector_uses_windowstart_distance);
+    RUN_TEST(rri8_high_register_raises_overflow);
     RUN_TEST(entry_overflow_is_restartable);
     RUN_TEST(l32e_basic);
     RUN_TEST(s32e_basic);

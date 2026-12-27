@@ -871,8 +871,8 @@ static inline unsigned window_operand_need(const xtensa_cpu_t *cpu,
     case 2: /* LSAI: r selects the operation */
         if (r == 0xA) return t >> 2; /* MOVI */
         if (r == 0x0 || r == 0x1 || r == 0x2 || r == 0x4 ||
-            r == 0x5 || r == 0x6 || r == 0xB || r == 0xC ||
-            r == 0xD || r == 0xE || r == 0xF)
+            r == 0x5 || r == 0x6 || r == 0x9 || r == 0xB ||
+            r == 0xC || r == 0xD || r == 0xE || r == 0xF)
             return window_need2(s, t);
         if (r == 0x7) return s >> 2; /* cache address */
         return 0;
