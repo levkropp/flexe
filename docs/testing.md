@@ -69,6 +69,11 @@ the interpreter. Its cases reuse two independently backed machines and one JIT
 cache, with isolated instruction slots and bounded cache rollovers, so the
 exhaustive comparison does not allocate a complete emulator per encoding.
 
+`tests/test_pie.c` replays ESP32-S3 vector instructions against
+`tests/pie_silicon_vectors.h`, whose hashes were measured on a board. It rebuilds
+the same random register and memory contents, so a change in any result bit or
+address update fails the suite without hardware attached.
+
 For host-memory validation:
 
 ```sh

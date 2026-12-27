@@ -69,7 +69,8 @@ even when a firmware workflow succeeds.
 | Classic GPIO, UART, SPI/I2C, DMA | Partial (MMIO plus host devices) | `tests/test_peripherals.c`, compiled Arduino hardware gates, `scripts/check-stock-roms.sh` | Electrical and all controller/driver combinations remain outside the validated set. |
 | Classic timers, PWM/RMT, watchdogs | Partial (MMIO) | `tools/ledc_pwm_test.c`, `tools/rmt_tx_test.c`, timer/watchdog unit and firmware gates | Aggregate output and event timing do not imply cycle-accurate waveforms or all reset causes. |
 | Classic network/Bluetooth | Partial (service shims and device models) | Meshtastic, Marauder, NerdMiner and WLED compatibility scenarios | RF/PHY propagation and general controller equivalence are unsupported. |
-| S3 LX7, interrupts, dual-core startup | Partial (interpreter and JIT) | `scripts/check-s3-idf-hello.sh`, `scripts/check-s3-idf-crosscore.sh`, CPU/JIT differential tests, and the JIT-gated WLED/Marauder scenarios | The common windowed LX7 profile, sustained queue handoffs, and CPU1 stall/resume pass; LX7-specific extensions and broader FreeRTOS/interrupt workloads remain to validate. |
+| S3 LX7, interrupts, dual-core startup | Partial (interpreter and JIT) | `scripts/check-s3-idf-hello.sh`, `scripts/check-s3-idf-crosscore.sh`, CPU/JIT differential tests, and the JIT-gated WLED/Marauder scenarios | The common windowed LX7 profile, sustained queue handoffs, and CPU1 stall/resume pass; broader FreeRTOS/interrupt workloads remain to validate. |
+| S3 vector instructions (PIE) | Modeled (functional) | `tests/test_pie.c` replays 795 instruction forms, covering all 220 instructions and every selector value, against hashes measured on an ESP32-S3; [details](#s3-vector-instructions) | Executed by the interpreter; the JIT leaves translated code for each one. No pipeline, alignment-trap, or cycle timing. |
 | S3 ROM, image, flash/MMU/partitions | Partial | `tests/test_loader.c`, `tests/test_spi_mem.c` (4/8 MiB GigaDevice SFDP; 4 MiB BP/CMP protection), `scripts/check-s3-nerdminer-portal.sh`, `scripts/check-s3-idf-flash32.sh` (32 MiB JEDEC/size, 4-byte-address data R/W above 16 MiB, zero unsupported MMIO) | Other flash protection profiles, cache-mapped execution above 16 MiB, and remaining bootloader paths stay unverified. |
 | S3 optional 8 MiB octal PSRAM | Partial (MSPI/MMU) | `tests/test_spi_mem.c` covers mode registers, hybrid burst and row crossing; `scripts/check-s3-psram-opi.sh` checks stock Arduino-ESP32 3.3.11 external-RAM allocation and repeated array traffic in both engines with zero unsupported accesses; default board remains unpopulated | AP Memory APS6408L-3OBMx command subset is modeled; DQS/electrical timing, refresh/PASR retention, and other PSRAM chips/board wirings are not. |
 | S3 NVS, SPIFFS, reset persistence | Partial | `tests/test_loader.c`, `tests/test_spi_mem.c`, `scripts/check-s3-idf-nvs.sh`, NerdMiner POST/save/restart/reload gate, `scripts/check-s3-idf-sleep.sh` | Flash array and NOR chip state survive SoC restart; S3 deep-sleep flash power-down retains profiled nonvolatile status, while other flash profiles and partition/filesystem variants need gates. |
@@ -104,6 +105,7 @@ even when a firmware workflow succeeds.
 choose a topic for exact artifacts, assertions, rebuild commands, and limits.
 
 - [aes stock-driver replay](#aes-stock-driver-replay)
+- [s3 vector instructions](#s3-vector-instructions)
 - [serial consoles and host input](#serial-consoles-and-host-input)
 - [s3 production milestone](#s3-production-milestone)
 - [native startup and reset](#native-startup-and-reset)
@@ -155,6 +157,41 @@ S3_ROM_ELF=/path/to/esp32s3_rev0_rom.elf \
   ./scripts/build-s3-idf-fixture.sh --check aes
 ```
 
+</details>
+
+## s3 vector instructions
+
+all `EE.*`, `LD.QR`, `ST.QR`, and `MV.QR` instructions, checked against silicon.
+
+<details>
+<summary>evidence, measured behavior, and limits</summary>
+
+`src/pie.c` executes the eight 128-bit Q registers, `QACC`, `ACCX`, and the
+alignment and FFT state. `src/pie_table.h` holds the encodings and is generated
+by `tools/gen_pie_table.py`. Where the ESP32-S3 Technical Reference Manual is
+silent or ambiguous the behavior was measured on a board and the source says
+so:
+
+- right shifts give zero once the amount reaches the width being shifted, and
+  `EE.VSL.32` saturates from 32 upwards;
+- `EE.CMUL` saturates its 32-bit sum of products, `EE.FFT.CMUL` wraps it;
+- `LD.QR` and `ST.QR` access unaligned addresses, unlike every other form;
+- the last operand of `EE.SRCMB.*.QACC` and `EE.SRS.ACCX`, documented as always
+  zero, also accepts one, which esp-dsp uses: it moves the accumulator away
+  from zero by half of the shift operand before shifting;
+- `FFT_BIT_WIDTH` selects 3 to 10 bits by its low three bits;
+- encodings the unit does not define raise `IllegalInstruction`.
+
+Two board runs of 3,644 generated instruction forms (64 and 250 random machine
+states each) and the register-window need of every form match in both engines.
+So do 77 result lines from the optimized esp-dsp and esp-nn kernels that ship
+with Arduino-ESP32 3.3.11: element-wise arithmetic, convolution, pooling, fully
+connected layers, softmax, FFT, dot products, and matrix multiplication.
+
+`EE.LDF.*` and `EE.STF.*` need coprocessor 0, the CPU GPIO instructions need
+none, and the rest need coprocessor 3. With a clear `CPENABLE` bit they raise
+`CoprocessorNDisabled`, as every FPU instruction does under native FreeRTOS, so
+ESP-IDF's lazy register switch keeps each task's float and vector state apart.
 </details>
 
 ## serial consoles and host input

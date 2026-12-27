@@ -3,6 +3,7 @@
  * Complete instruction decode for all ESP32-relevant instructions.
  */
 #include "xtensa.h"
+#include "pie.h"
 #include "memory.h"
 #include <stdio.h>
 #include <string.h>
@@ -898,6 +899,14 @@ int xtensa_disasm(const xtensa_cpu_t *cpu, uint32_t addr, char *buf, int bufsize
     /* 16-bit narrow instruction? */
     if (ilen == 2) {
         return disasm_narrow((uint16_t)insn, addr, buf, bufsize);
+    }
+
+    if (cpu->has_pie && (ilen == 4 || op0 == 0 || op0 == 4) &&
+        xtensa_pie_disasm(insn, ilen, buf, bufsize))
+        return ilen;
+    if (ilen == 4) {
+        snprintf(buf, (size_t)bufsize, "??pie 0x%08x", insn);
+        return 4;
     }
 
     char *p = buf;

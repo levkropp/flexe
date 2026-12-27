@@ -113,6 +113,7 @@ set(LIB_SOURCES
     src/target.c
     src/assist_debug.c
     src/xtensa.c
+    src/pie.c
     src/window_accel.c
     src/profile.c
     src/xtensa_disasm.c
@@ -264,6 +265,7 @@ set(TEST_SOURCES
     tests/test_rtc_io.c
     tests/test_sens.c
     tests/test_touch_v2.c
+    tests/test_pie.c
     tests/test_apb_saradc.c
     tests/test_radio.c
     tests/test_esp32s3_extmem.c

@@ -7,6 +7,7 @@
 #include "guest_call.h"
 #include "memory.h"
 #include "rom_stubs.h"
+#include "pie.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -166,6 +167,7 @@ void xtensa_cpu_init_for_target(xtensa_cpu_t *cpu,
         target = flexe_target_by_id(FLEXE_TARGET_ESP32);
     memset(cpu, 0, sizeof(*cpu));
     cpu->target = target;
+    cpu->has_pie = (target->capabilities & FLEXE_TARGET_CAP_PIE_V1) != 0u;
     cpu->core_id = 0;
     {   /* Read once, per CPU, so the hot paths test a field, never getenv(). */
         static int enabled = -1;
@@ -240,7 +242,10 @@ int xtensa_fetch_inline(const xtensa_cpu_t *cpu, uint32_t addr, uint32_t *insn_o
     uint32_t page_off = addr & 0xFFFu;
     const uint8_t *ptr = page + page_off;
     uint32_t b0 = ptr[0];
-    uint32_t ilen = (b0 & 0x8u) ? 2u : 3u;
+    uint32_t ilen = 3u;
+    if (b0 & 0x8u) /* op0 14 and 15 begin ESP32-S3 vector instructions */
+        ilen = __builtin_expect((b0 & 0x6u) == 0x6u, 0) && cpu->has_pie ? 4u
+                                                                        : 2u;
 
     /* Nearly every instruction is wholly within its current page. Keep that
      * path to one page-table lookup, but resolve boundary bytes separately:
@@ -251,6 +256,10 @@ int xtensa_fetch_inline(const xtensa_cpu_t *cpu, uint32_t addr, uint32_t *insn_o
             return 2;
         }
         *insn_out = b0 | ((uint32_t)ptr[1] << 8) | ((uint32_t)ptr[2] << 16);
+        if (__builtin_expect(ilen == 4u, 0)) {
+            *insn_out |= (uint32_t)ptr[3] << 24;
+            return 4;
+        }
         return 3;
     }
 
@@ -266,6 +275,12 @@ int xtensa_fetch_inline(const xtensa_cpu_t *cpu, uint32_t addr, uint32_t *insn_o
     if (__builtin_expect(!page2, 0)) return 0;
     uint32_t b2 = page2[(addr + 2u) & 0xFFFu];
     *insn_out = b0 | (b1 << 8) | (b2 << 16);
+    if (ilen == 4u) {
+        uint8_t *page3 = cpu->mem->page_table[(addr + 3u) >> 12];
+        if (!page3) return 0;
+        *insn_out |= (uint32_t)page3[(addr + 3u) & 0xFFFu] << 24;
+        return 4;
+    }
     return 3;
 }
 
@@ -592,6 +607,7 @@ void xtensa_raise_exception(xtensa_cpu_t *cpu, int cause, uint32_t fault_pc, uin
 }
 
 static void synth_spill_window(xtensa_cpu_t *cpu, int widx);
+static void exec_pie(xtensa_cpu_t *cpu, uint32_t insn, int ilen);
 
 static inline bool fpu_disabled(const xtensa_cpu_t *cpu) {
     return __builtin_expect((cpu->cpenable & (1u << XT_CP_FPU)) == 0u, 0) &&
@@ -793,6 +809,8 @@ static inline unsigned window_operand_need(const xtensa_cpu_t *cpu,
         }
     }
 
+    if (ilen == 4) return xtensa_pie_window_need(insn, ilen);
+
     unsigned op0 = XT_OP0(insn);
     unsigned op1 = XT_OP1(insn);
     unsigned op2 = XT_OP2(insn);
@@ -856,6 +874,9 @@ static inline unsigned window_operand_need(const xtensa_cpu_t *cpu,
         case 4: case 5: /* EXTUI: s/op2 are immediates */
             return window_need2(r, t);
 
+        case 6: case 7: /* EE.LDF.64.XP, EE.STF.64.XP */
+            return cpu->has_pie ? xtensa_pie_window_need(insn, ilen) : 0;
+
         case 8: /* indexed FP load/store: r is an FP register */
             return (op2 == 0 || op2 == 1 || op2 == 4 || op2 == 5)
                  ? window_need2(s, t) : 0;
@@ -893,7 +914,8 @@ static inline unsigned window_operand_need(const xtensa_cpu_t *cpu,
         return s >> 2;
 
     case 4: /* MAC16: r and the D operands name MRs, not ARs */
-        if (!xtensa_mac16_encoding_valid(insn)) return 0;
+        if (!xtensa_mac16_encoding_valid(insn))
+            return cpu->has_pie ? xtensa_pie_window_need(insn, ilen) : 0;
         switch (op2) {
         case 0: case 1: return s >> 2;             /* DD + LDINC/LDDEC */
         case 3: return s >> 2;                     /* AD */
@@ -2128,7 +2150,17 @@ void exec_qrst_registers(xtensa_cpu_t *cpu, uint32_t insn) {
               case XT_UR_F64R_LO:   value = cpu->f64r_lo; break;
               case XT_UR_F64R_HI:   value = cpu->f64r_hi; break;
               case XT_UR_F64S:      value = cpu->f64s; break;
-              default:              value = 0; break;
+              default:
+                  if (cpu->has_pie && ur <= XT_UR_PIE_LAST) {
+                      if (ur != XT_UR_PIE_GPIO_OUT &&
+                          xtensa_coprocessor_fault(cpu, 1u << XT_CP_PIE,
+                                                   cpu->pc - 3u))
+                          return;
+                      value = xtensa_pie_rur(cpu, ur);
+                  } else {
+                      value = 0;
+                  }
+                  break;
               }
               ar_write(cpu, r, value);
             } break;
@@ -2145,7 +2177,13 @@ void exec_qrst_registers(xtensa_cpu_t *cpu, uint32_t insn) {
               case XT_UR_F64R_LO:   cpu->f64r_lo = value; break;
               case XT_UR_F64R_HI:   cpu->f64r_hi = value; break;
               case XT_UR_F64S:      cpu->f64s = value; break;
-              default: break;
+              default:
+                  if (cpu->has_pie && ur <= XT_UR_PIE_LAST &&
+                      (ur == XT_UR_PIE_GPIO_OUT ||
+                       !xtensa_coprocessor_fault(cpu, 1u << XT_CP_PIE,
+                                                 cpu->pc - 3u)))
+                      xtensa_pie_wur(cpu, ur, value);
+                  break;
               }
             } break;
         default: break;
@@ -2559,6 +2597,10 @@ bool exec_qrst(xtensa_cpu_t *cpu, uint32_t insn) {
     case 11: /* FP1: FP comparisons, conditional moves */
         if (!fpu_fault(cpu))
             exec_fp1(cpu, insn);
+        break;
+
+    case 6: case 7: /* EE.LDF.64.XP, EE.STF.64.XP */
+        if (cpu->has_pie) exec_pie(cpu, insn, 3);
         break;
 
     default:
@@ -3039,6 +3081,14 @@ bool xtensa_coprocessor_fault(xtensa_cpu_t *cpu, uint32_t needed,
     return true;
 }
 
+/* An encoding the vector unit does not define faults, as on hardware. */
+static __attribute__((noinline))
+void exec_pie(xtensa_cpu_t *cpu, uint32_t insn, int ilen) {
+    if (!xtensa_pie_exec(cpu, insn, ilen))
+        xtensa_raise_exception(cpu, EXCCAUSE_ILLEGAL,
+                               cpu->pc - (uint32_t)ilen, 0);
+}
+
 static inline int32_t mac16_half(uint32_t val, int hi) {
     return hi ? (int16_t)(val >> 16) : (int16_t)(val & 0xFFFF);
 }
@@ -3510,6 +3560,8 @@ have_insn:
     if (ilen == 2) {
         if (__builtin_expect(exec_narrow(cpu, insn), 0))
             goto retired_debug_break;
+    } else if (__builtin_expect(ilen == 4, 0)) {
+        exec_pie(cpu, insn, ilen);
     } else {
         switch (XT_OP0(insn)) {
         case 0:
@@ -3554,7 +3606,12 @@ have_insn:
               default: break;
               }
             } break;
-        case 4: exec_mac16(cpu, insn); break;
+        case 4:
+            if (!cpu->has_pie || xtensa_mac16_encoding_valid(insn))
+                exec_mac16(cpu, insn);
+            else
+                exec_pie(cpu, insn, ilen);
+            break;
         case 5: exec_calln(cpu, insn); break;
         case 6:
             if (__builtin_expect(exec_si(cpu, insn), 0)) {

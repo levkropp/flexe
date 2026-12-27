@@ -69,6 +69,7 @@ int guest_call8(xtensa_cpu_t *cpu, uint32_t entry,
     uint32_t save_f64s = cpu->f64s;
     uint32_t save_cpenable = cpu->cpenable;
     float save_fr[16];
+    xtensa_pie_state_t save_pie = cpu->pie;
     uint8_t save_window_callsize[sizeof(cpu->window_callsize)];
     uint8_t save_spill_stack[sizeof(cpu->spill_stack)];
     uint8_t save_spill_base[sizeof(cpu->spill_base)];
@@ -151,6 +152,7 @@ int guest_call8(xtensa_cpu_t *cpu, uint32_t entry,
     memcpy(cpu->ar, save_ar, sizeof(save_ar));
     memcpy(cpu->mr, save_mr, sizeof(save_mr));
     memcpy(cpu->fr, save_fr, sizeof(save_fr));
+    cpu->pie = save_pie;
     memcpy(cpu->window_callsize, save_window_callsize,
            sizeof(save_window_callsize));
     memcpy(cpu->spill_stack, save_spill_stack, sizeof(save_spill_stack));

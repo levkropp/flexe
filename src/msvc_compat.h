@@ -37,6 +37,7 @@
 
 #define __attribute__(x)
 #define __builtin_expect(expr, expected) (expr)
+#define _Thread_local __declspec(thread)
 
 #include <float.h>
 #define __builtin_isnan _isnan

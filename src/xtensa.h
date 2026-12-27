@@ -198,6 +198,7 @@ typedef enum {
 
 /* Coprocessor numbers in CPENABLE. */
 #define XT_CP_FPU                   0
+#define XT_CP_PIE                   3
 
 /* DEBUGCAUSE bits implemented by BREAK and BREAK.N on LX6 and LX7. */
 #define XT_DEBUGCAUSE_BREAK         (1u << 3)
@@ -309,6 +310,27 @@ static inline bool xtensa_mac16_encoding_valid(uint32_t insn) {
 #define XT_PS_SET_EXCM(ps, v)    ((ps) = ((ps) & ~(1u << 4)) | (((v) & 1u) << 4))
 #define XT_PS_SET_INTLEVEL(ps, v) ((ps) = ((ps) & ~0xFu) | ((v) & 0xFu))
 #define XT_PS_SET_UM(ps, v)       ((ps) = ((ps) & ~(1u << 5)) | (((v) & 1u) << 5))
+
+/* ESP32-S3 vector state (see pie.h). */
+typedef union {
+    uint8_t  u8[16];
+    int8_t   s8[16];
+    uint16_t u16[8];
+    int16_t  s16[8];
+    uint32_t u32[4];
+    int32_t  s32[4];
+    uint64_t u64[2];
+} xtensa_q_t;
+
+typedef struct {
+    xtensa_q_t q[8];
+    xtensa_q_t ua_state;
+    uint8_t    qacc[40];        /* QACC_L in bytes 0-19, QACC_H in 20-39 */
+    uint64_t   accx;            /* 40 bits */
+    uint8_t    sar_byte;        /* 4 bits */
+    uint8_t    fft_bit_width;   /* 4 bits */
+    uint8_t    gpio_out;        /* CPU GPIO port output */
+} xtensa_pie_state_t;
 
 /*
  * CPU State
@@ -600,6 +622,10 @@ struct xtensa_cpu {
      * set whenever the guest runs its own scheduler. The host-side FreeRTOS
      * stubs have no such handler and leave every coprocessor usable. */
     bool coprocessor_faults;
+
+    /* ESP32-S3 vector unit (see pie.h). */
+    bool has_pie;
+    xtensa_pie_state_t pie;
 };
 
 /* Native execution caches its event horizon for the duration of a short JIT
@@ -708,8 +734,9 @@ unsigned xtensa_window_operand_need(const xtensa_cpu_t *cpu,
                                     uint32_t insn, int ilen);
 
 /*
- * Instruction fetch: read 2 or 3 bytes from memory, return instruction word and length.
- * Returns instruction length (2 or 3), or 0 on error.
+ * Instruction fetch: read 2 to 4 bytes from memory, return instruction word and length.
+ * Returns instruction length (4 only on cores with the ESP32-S3 vector unit),
+ * or 0 on error.
  */
 int xtensa_fetch(const xtensa_cpu_t *cpu, uint32_t addr, uint32_t *insn_out);
 

@@ -130,6 +130,7 @@ int savestate_save(xtensa_cpu_t *cpu, freertos_stubs_t *frt, const char *path, c
     WRITE_OR_FAIL(f, &cpu->f64r_hi, sizeof(cpu->f64r_hi), "F64R_HI");
     WRITE_OR_FAIL(f, &cpu->f64s, sizeof(cpu->f64s), "F64S");
     WRITE_OR_FAIL(f, cpu->fr, sizeof(cpu->fr), "FR");
+    WRITE_OR_FAIL(f, &cpu->pie, sizeof(cpu->pie), "PIE");
 
     /* Interrupt configuration */
     WRITE_OR_FAIL(f, cpu->int_level, sizeof(cpu->int_level), "INT_LEVEL");
@@ -300,6 +301,7 @@ int savestate_restore(xtensa_cpu_t *cpu, freertos_stubs_t *frt, const char *path
     READ_OR_FAIL(f, &cpu->f64r_hi, sizeof(cpu->f64r_hi), "F64R_HI");
     READ_OR_FAIL(f, &cpu->f64s, sizeof(cpu->f64s), "F64S");
     READ_OR_FAIL(f, cpu->fr, sizeof(cpu->fr), "FR");
+    READ_OR_FAIL(f, &cpu->pie, sizeof(cpu->pie), "PIE");
 
     READ_OR_FAIL(f, cpu->int_level, sizeof(cpu->int_level), "INT_LEVEL");
 

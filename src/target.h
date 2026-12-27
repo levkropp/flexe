@@ -75,7 +75,7 @@
 #define FLEXE_TARGET_GPIO_NONE UINT8_MAX
 #define FLEXE_TARGET_GDMA_PERIPHERAL_NONE UINT8_MAX
 #define FLEXE_TARGET_MATRIX_SIGNAL_NONE UINT16_MAX
-#define FLEXE_TARGET_DESCRIPTOR_VERSION 69u
+#define FLEXE_TARGET_DESCRIPTOR_VERSION 70u
 
 /* Device-model capabilities are architectural properties of a target, not
  * guesses derived from a firmware image. Keep each bit tied to a reusable IP
@@ -119,6 +119,7 @@ typedef enum {
     FLEXE_TARGET_CAP_MCPWM_V1                       = 1ull << 35,
     FLEXE_TARGET_CAP_LCD_CAM_V1                      = 1ull << 36,
     FLEXE_TARGET_CAP_TOUCH_V2                        = 1ull << 37,
+    FLEXE_TARGET_CAP_PIE_V1                          = 1ull << 38,
 } flexe_target_capability_t;
 
 typedef enum {

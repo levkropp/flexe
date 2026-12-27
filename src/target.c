@@ -488,6 +488,7 @@ static const flexe_target_desc_t TARGETS[] = {
                         FLEXE_TARGET_CAP_MCPWM_V1 |
                         FLEXE_TARGET_CAP_LCD_CAM_V1 |
                         FLEXE_TARGET_CAP_TOUCH_V2 |
+                        FLEXE_TARGET_CAP_PIE_V1 |
                         FLEXE_TARGET_CAP_ROM_FLASH_HANDOFF,
         .reset_vector = 0x40000400u,
         .vecbase_reset = 0x40000000u,

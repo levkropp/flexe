@@ -3,6 +3,7 @@
 #else
 
 #include "jit.h"
+#include "pie.h"
 #include "target.h"
 #if defined(__aarch64__)
 #  include "jit_emit_arm64.h"
@@ -455,6 +456,7 @@ static int is_hook_addr(jit_state_t *jit, xtensa_cpu_t *cpu, uint32_t pc) {
 /* Classify instruction: can it be JIT-compiled?
  * Returns: 0 = compilable, 1 = block terminator (branch), 2 = fallback (end block) */
 static int classify_for_jit(uint32_t insn, int ilen) {
+    if (ilen == 4) return 2; /* ESP32-S3 vector instructions */
     if (ilen == 2) {
         int op0 = insn & 0xF;
         switch (op0) {
@@ -2628,9 +2630,10 @@ static int jit_compile_insn(emit_t *e, xtensa_cpu_t *cpu, int wb4, uint32_t insn
             }
             case 14: { /* RUR: r=destination, s/t=user-register number */
                 int ur = (s << 4) | t;
-                if (cpu->coprocessor_faults &&
-                    (ur == XT_UR_FCR || ur == XT_UR_FSR))
-                    return 0; /* may raise Coprocessor0Disabled */
+                if ((cpu->has_pie && ur <= XT_UR_PIE_LAST) ||
+                    (cpu->coprocessor_faults &&
+                     (ur == XT_UR_FCR || ur == XT_UR_FSR)))
+                    return 0; /* coprocessor state: may fault */
                 if (ur == XT_UR_EXPSTATE)
                     emit_load_cpu32(e, RAX, (int32_t)offsetof(xtensa_cpu_t, expstate));
                 else if (ur == XT_UR_THREADPTR)
@@ -2652,9 +2655,10 @@ static int jit_compile_insn(emit_t *e, xtensa_cpu_t *cpu, int wb4, uint32_t insn
             }
             case 15: { /* WUR: t=source, r/s=user-register number */
                 int ur = (r << 4) | s;
-                if (cpu->coprocessor_faults &&
-                    (ur == XT_UR_FCR || ur == XT_UR_FSR))
-                    return 0; /* may raise Coprocessor0Disabled */
+                if ((cpu->has_pie && ur <= XT_UR_PIE_LAST) ||
+                    (cpu->coprocessor_faults &&
+                     (ur == XT_UR_FCR || ur == XT_UR_FSR)))
+                    return 0; /* coprocessor state: may fault */
                 ra_load_ar(e, ra,RAX, wb4, t);
                 if (ur == XT_UR_EXPSTATE)
                     emit_store_cpu32(e, RAX, (int32_t)offsetof(xtensa_cpu_t, expstate));

@@ -1,5 +1,6 @@
 #include "firmware_scan.h"
 #include "xtensa.h"
+#include "target.h"
 #include <limits.h>
 #include <zlib.h>
 
@@ -84,11 +85,14 @@ static bool firmware_xtensa_crc32_matches_kind(
     uLong crc = crc32(0L, Z_NULL, 0);
     size_t offset = 0u;
     while (offset < size) {
-        uint8_t bytes[3];
+        uint8_t bytes[4];
         const uint8_t *first = mem_get_ptr(mem, addr + (uint32_t)offset);
         if (!first)
             return false;
         size_t length = (*first & 0x08u) ? 2u : 3u;
+        if ((*first & 0x0Eu) == 0x0Eu &&
+            (mem_target(mem)->capabilities & FLEXE_TARGET_CAP_PIE_V1) != 0u)
+            length = 4u; /* ESP32-S3 vector instruction */
         if (length > size - offset)
             return false;
         for (size_t i = 0u; i < length; i++) {
