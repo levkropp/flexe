@@ -23,6 +23,7 @@
 #include "systimer.h"
 #include "timer_group.h"
 #include "touch_v2.h"
+#include "cpu_gpio.h"
 #include "usb_serial_jtag.h"
 #include "spi_display.h"
 #include "sandbox_events.h"
@@ -1867,6 +1868,7 @@ struct esp32_periph {
     flexe_radio_t *radio_regs;
     flexe_sens_t *target_sens;
     flexe_touch_v2_t *touch_v2;
+    flexe_cpu_gpio_t *cpu_gpio;
     flexe_apb_saradc_t *target_apb_saradc;
     flexe_assist_debug_t *assist_debug;
     flexe_sensitive_memprot_t *sensitive_memprot;
@@ -15736,6 +15738,7 @@ esp32_periph_t *periph_create(xtensa_mem_t *mem) {
                 p->target_gpio, target->uart[uart].tx_output_signal);
             uart_update_gpio_output(p, uart);
         }
+        p->cpu_gpio = flexe_cpu_gpio_create(target, p->target_gpio);
     }
 
     if (target->capabilities & FLEXE_TARGET_CAP_INTERRUPT_MATRIX_V1) {
@@ -16513,6 +16516,7 @@ void periph_destroy(esp32_periph_t *p) {
     flexe_rtc_cntl_destroy(p->target_rtc_cntl);
     flexe_sens_destroy(p->target_sens);
     flexe_touch_v2_destroy(p->touch_v2);
+    flexe_cpu_gpio_destroy(p->cpu_gpio);
     flexe_rtc_io_destroy(p->target_rtc_io);
     if (p->target->capabilities & FLEXE_TARGET_CAP_RTC_CNTL_V1)
         (void)mem_register_mmio_range(
@@ -17257,6 +17261,7 @@ void periph_attach_cpus(esp32_periph_t *p, xtensa_cpu_t *cpu0, xtensa_cpu_t *cpu
     flexe_radio_attach_cpus(p->radio_regs, cpu0, cpu1);
     flexe_rtc_cntl_attach_cpus(p->target_rtc_cntl, cpu0, cpu1);
     flexe_assist_debug_attach_cpus(p->assist_debug, cpu0, cpu1);
+    flexe_cpu_gpio_attach_cpus(p->cpu_gpio, cpu0, cpu1);
 
     bool classic = (p->target->capabilities &
                     FLEXE_TARGET_CAP_ESP32_CLASSIC_PERIPHERALS) != 0u;

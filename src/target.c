@@ -1,8 +1,21 @@
 #include "target.h"
 #include "touch_v2.h"
+#include "cpu_gpio.h"
 
 #include <stddef.h>
 #include <string.h>
+
+/* PRO_ALONEGPIO and CORE1_GPIO; inputs and outputs share their numbers. */
+static const flexe_cpu_gpio_desc_t ESP32S3_CPU_GPIO = {
+    .output_signal = {
+        { 221u, 222u, 223u, 224u, 225u, 226u, 227u, 228u },
+        { 129u, 130u, 131u, 252u, 253u, 254u, 255u, 54u },
+    },
+    .input_signal = {
+        { 221u, 222u, 223u, 224u, 225u, 226u, 227u, 228u },
+        { 129u, 130u, 131u, 252u, 253u, 254u, 255u, 54u },
+    },
+};
 
 static const flexe_touch_v2_desc_t ESP32S3_TOUCH_V2 = {
     .channel_count = 15u,
@@ -2018,9 +2031,10 @@ static const flexe_target_desc_t TARGETS[] = {
             { 0x50000000u, 0x50002000u }, /* RTC slow/reset vector 0 */
             { 0x600FE000u, 0x60100000u }, /* RTC fast memory */
         },
-        .extension_count = 1u,
+        .extension_count = 2u,
         .extension = {
             { FLEXE_TARGET_EXTENSION_TOUCH_V2, &ESP32S3_TOUCH_V2 },
+            { FLEXE_TARGET_EXTENSION_CPU_GPIO, &ESP32S3_CPU_GPIO },
         },
     },
 };

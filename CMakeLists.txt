@@ -134,6 +134,7 @@ set(LIB_SOURCES
     src/radio.c
     src/sens.c
     src/touch_v2.c
+    src/cpu_gpio.c
     src/sensitive_memprot.c
     src/syscon_memory.c
     src/system_clock.c

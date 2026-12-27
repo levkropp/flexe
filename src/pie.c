@@ -308,6 +308,14 @@ uint32_t xtensa_pie_rur(const xtensa_cpu_t *cpu, int ur) {
     return v;
 }
 
+static void pie_gpio_write(xtensa_cpu_t *cpu, uint32_t value) {
+    uint8_t old = cpu->pie.gpio_out;
+    cpu->pie.gpio_out = (uint8_t)value;
+    if (cpu->cpu_gpio_out && old != cpu->pie.gpio_out)
+        cpu->cpu_gpio_out(cpu->cpu_gpio_ctx, cpu->pie.gpio_out,
+                          old ^ cpu->pie.gpio_out);
+}
+
 void xtensa_pie_wur(xtensa_cpu_t *cpu, int ur, uint32_t value) {
     xtensa_pie_state_t *pie = &cpu->pie;
     if (ur == 0) pie->accx = (pie->accx & ~UINT64_C(0xFFFFFFFF)) | value;
@@ -315,7 +323,7 @@ void xtensa_pie_wur(xtensa_cpu_t *cpu, int ur, uint32_t value) {
         pie->accx = (uint32_t)pie->accx | (uint64_t)(value & 0xFFu) << 32;
     else if (ur <= 6) memcpy(pie->qacc + 20 + (ur - 2) * 4, &value, 4);
     else if (ur <= 11) memcpy(pie->qacc + (ur - 7) * 4, &value, 4);
-    else if (ur == 12) pie->gpio_out = (uint8_t)value;
+    else if (ur == 12) pie_gpio_write(cpu, value & 0xFFu);
     else if (ur == 13) pie->sar_byte = value & 15u;
     else if (ur == 14) pie->fft_bit_width = value & 15u;
     else if (ur <= XT_UR_PIE_LAST) pie->ua_state.u32[ur - 15] = value;
@@ -834,18 +842,19 @@ bool xtensa_pie_exec(xtensa_cpu_t *cpu, uint32_t insn, int ilen) {
 
     /* --- CPU GPIO port --- */
     case PIE_SET_BIT_GPIO_OUT:
-        pie->gpio_out |= F(IMM256);
+        pie_gpio_write(cpu, pie->gpio_out | F(IMM256));
         break;
     case PIE_CLR_BIT_GPIO_OUT:
-        pie->gpio_out &= (uint8_t)~F(IMM256);
+        pie_gpio_write(cpu, pie->gpio_out & ~(uint32_t)F(IMM256));
         break;
     case PIE_WR_MASK_GPIO_OUT: {
         uint32_t mask = ar_read(cpu, F(AX));
-        pie->gpio_out = (uint8_t)((pie->gpio_out & ~mask) | (as & mask));
+        pie_gpio_write(cpu, (pie->gpio_out & ~mask) | (as & mask));
         break;
     }
     case PIE_GET_GPIO_IN:
-        ar_write(cpu, F(AU), 0u); /* the port is not connected */
+        ar_write(cpu, F(AU), cpu->cpu_gpio_in
+                                 ? cpu->cpu_gpio_in(cpu->cpu_gpio_ctx) : 0u);
         break;
     default:
         return false;

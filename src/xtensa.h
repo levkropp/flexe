@@ -623,9 +623,13 @@ struct xtensa_cpu {
      * stubs have no such handler and leave every coprocessor usable. */
     bool coprocessor_faults;
 
-    /* ESP32-S3 vector unit (see pie.h). */
+    /* ESP32-S3 vector unit, and the CPU GPIO port its instructions access
+     * (see cpu_gpio.h). `changed` holds the output bits that toggled. */
     bool has_pie;
     xtensa_pie_state_t pie;
+    void (*cpu_gpio_out)(void *ctx, uint32_t levels, uint32_t changed);
+    uint32_t (*cpu_gpio_in)(void *ctx);
+    void *cpu_gpio_ctx;
 };
 
 /* Native execution caches its event horizon for the duration of a short JIT

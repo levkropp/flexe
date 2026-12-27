@@ -192,6 +192,11 @@ connected layers, softmax, FFT, dot products, and matrix multiplication.
 none, and the rest need coprocessor 3. With a clear `CPENABLE` bit they raise
 `CoprocessorNDisabled`, as every FPU instruction does under native FreeRTOS, so
 ESP-IDF's lazy register switch keeps each task's float and vector state apart.
+
+`EE.SET_BIT_GPIO_OUT`, `EE.CLR_BIT_GPIO_OUT`, `EE.WR_MASK_GPIO_OUT`,
+`EE.GET_GPIO_IN`, and the `GPIO_OUT` user register reach pads through the GPIO
+matrix on both cores. ESP-IDF's dedicated-GPIO driver reads back the same levels
+as on the board. The input synchronizer delay is not modeled.
 </details>
 
 ## serial consoles and host input

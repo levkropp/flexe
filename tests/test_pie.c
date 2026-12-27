@@ -1,7 +1,10 @@
 /* ESP32-S3 vector instructions (EE.*, LD.QR, ST.QR, MV.QR). */
 #include "test_helpers.h"
+#include "cpu_gpio.h"
 #include "firmware_scan.h"
+#include "gpio.h"
 #include "guest_call.h"
+#include "peripherals.h"
 #include "pie.h"
 #include "pie_silicon_vectors.h"
 #include "savestate.h"
@@ -362,6 +365,60 @@ TEST(guest_call_preserves_vector_state)
     mem_destroy(cpu.mem);
 }
 
+/* Fast GPIO instructions drive pads through the GPIO matrix, per core. */
+TEST(cpu_gpio_port_routes_through_the_matrix)
+{
+    const flexe_target_desc_t *s3 =
+        flexe_target_by_id(FLEXE_TARGET_ESP32S3);
+    const flexe_cpu_gpio_desc_t *desc =
+        flexe_target_extension(s3, FLEXE_TARGET_EXTENSION_CPU_GPIO);
+    ASSERT_TRUE(desc != NULL);
+    ASSERT_TRUE(flexe_target_extension(
+                    flexe_target_by_id(FLEXE_TARGET_ESP32),
+                    FLEXE_TARGET_EXTENSION_CPU_GPIO) == NULL);
+    xtensa_cpu_t core[2];
+    ASSERT_TRUE(s3_setup(&core[0]));
+    core[1] = core[0];
+    core[1].core_id = 1;
+    esp32_periph_t *periph = periph_create(core[0].mem);
+    ASSERT_TRUE(periph != NULL);
+    if (!desc || !periph) return;
+    periph_attach_cpus(periph, &core[0], &core[1]);
+
+    const uint32_t gpio = s3->gpio.base;
+    for (unsigned i = 0; i < 2u; i++) {
+        /* Channel 3 drives pad 4 + i, and channel 2 reads it back. */
+        unsigned pin = 4u + i;
+        mem_write32(core[0].mem, gpio + 0x554u + pin * 4u,
+                    desc->output_signal[i][3]);
+        mem_write32(core[0].mem, gpio + 0x154u +
+                    desc->input_signal[i][2] * 4u, pin | (1u << 7));
+        mem_write32(core[0].mem, s3->io_mux.base +
+                    s3->io_mux.gpio_register_offset[pin],
+                    s3->io_mux.input_enable_mask |
+                    (1u << s3->io_mux.function_shift));
+    }
+    for (unsigned i = 0; i < 2u; i++) {
+        int pin = 4 + (int)i, other = 5 - (int)i;
+        ASSERT_EQ(periph_gpio_pin_level(periph, pin), 0);
+        ASSERT_EQ(step_cause(&core[i], 0x754094u), -1); /* set 9 */
+        ASSERT_EQ(core[i].pie.gpio_out, 9u);
+        ASSERT_EQ(periph_gpio_pin_level(periph, pin), 1);
+        ASSERT_EQ(periph_gpio_pin_level(periph, other), 0);
+        ASSERT_EQ(step_cause(&core[i], 0x764014u), -1); /* clear 1 */
+        ASSERT_EQ(periph_gpio_pin_level(periph, pin), 1);
+        ASSERT_EQ(step_cause(&core[i], 0x650854u), -1); /* get a5 */
+        ASSERT_EQ(ar_read(&core[i], 5), 1u << 2);
+        ar_write(&core[i], 5, 0u);
+        ASSERT_EQ(step_cause(&core[i], 0xF30C50u), -1); /* wur.gpio_out a5 */
+        ASSERT_EQ(periph_gpio_pin_level(periph, pin), 0);
+        ASSERT_EQ(step_cause(&core[i], 0x650854u), -1);
+        ASSERT_EQ(ar_read(&core[i], 5), 0u);
+    }
+    periph_destroy(periph);
+    mem_destroy(core[0].mem);
+}
+
 #ifndef _MSC_VER
 TEST(savestate_round_trips_vector_state)
 {
@@ -438,6 +495,7 @@ void run_pie_tests(void)
     RUN_TEST(pie_operands_raise_window_overflow);
     RUN_TEST(firmware_scan_steps_over_four_byte_instructions);
     RUN_TEST(guest_call_preserves_vector_state);
+    RUN_TEST(cpu_gpio_port_routes_through_the_matrix);
 #ifndef _MSC_VER
     RUN_TEST(savestate_round_trips_vector_state);
     RUN_TEST(jit_runs_vector_loops_like_the_interpreter);
