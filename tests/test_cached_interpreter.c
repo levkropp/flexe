@@ -112,6 +112,57 @@ TEST(test_cached_interpreter_mixed_batches_match_steps) {
     }
 }
 
+/* An RTOS switches the FPU registers lazily: it clears CPENABLE and waits for
+ * Coprocessor0Disabled. Every instruction that needs the FPU must raise it,
+ * as measured on an ESP32-S3, in the cached interpreter as well. */
+TEST(test_cached_interpreter_fpu_faults_while_disabled) {
+    static const uint32_t fpu[] = {
+        0x0A1230u, /* ADD.S f1,f2,f3 */
+        0x4A1230u, /* MADD.S f1,f2,f3 */
+        0xFA1200u, /* MOV.S f1,f2 */
+        0xFA5140u, /* RFR a5,f1 */
+        0xFA1550u, /* WFR f1,a5 */
+        0x2B1230u, /* OEQ.S b1,f2,f3 */
+        0x000213u, /* LSI f1,a2,0 */
+        0x004213u, /* SSI f1,a2,0 */
+        0x081240u, /* LSX f1,a2,a4 */
+        0x481240u, /* SSX f1,a2,a4 */
+        0xE35E80u, /* RUR.FCR a5 */
+        0xE35E90u, /* RUR.FSR a5 */
+        0xF3E850u, /* WUR.FCR a5 */
+        0xF3E950u, /* WUR.FSR a5 */
+    };
+    enum { ENABLED, DISABLED, STUBBED_RTOS };
+    for (size_t i = 0; i < sizeof(fpu) / sizeof(fpu[0]); i++) {
+        for (int mode = ENABLED; mode <= STUBBED_RTOS; mode++) {
+            xtensa_cpu_t cached, reference;
+            pair_init(&cached, &reference);
+            cached.ps = 1u << 18;
+            cached.vecbase = BASE + 0x2000u;
+            cached.coprocessor_faults = mode != STUBBED_RTOS;
+            cached.cpenable = mode == ENABLED ? 1u << XT_CP_FPU : 0u;
+            ar_write(&cached, 2, 0x3FFB4000u);
+            ar_write(&cached, 4, 0u);
+            put_insn2(&cached, BASE, narrow(11, 6, 6, 1));
+            put_insn3(&cached, BASE + 2u, fpu[i]);
+            put_insn2(&cached, BASE + 5u, narrow(11, 6, 6, 1));
+            put_insn2(&cached, BASE + 7u, narrow(13, 15, 0, 2));
+            put_insn2(&cached, cached.vecbase + VECOFS_KERNEL_EXC,
+                      narrow(13, 15, 0, 2));
+            pair_build(&cached, &reference);
+            pair_compare(&cached, &reference, 8);
+            ASSERT_TRUE(cached.debug_break);
+            bool faulted = mode == DISABLED;
+            ASSERT_EQ(ar_read(&cached, 6), faulted ? 1u : 2u);
+            if (faulted) {
+                ASSERT_EQ(cached.exccause, EXCCAUSE_COPROCESSOR0_DISABLED);
+                ASSERT_EQ(cached.epc[0], BASE + 2u);
+            }
+            pair_destroy(&cached, &reference);
+        }
+    }
+}
+
 TEST(test_cached_interpreter_window_calls_and_faults_match_steps) {
     for (unsigned callinc = 1; callinc <= 3; callinc++) {
         for (unsigned faults = 0; faults < 4; faults++) {
@@ -341,6 +392,7 @@ TEST(test_cached_interpreter_journal_preserves_stores) {
 void run_cached_interpreter_tests(void) {
     TEST_SUITE("Cached Interpreter");
     RUN_TEST(test_cached_interpreter_mixed_batches_match_steps);
+    RUN_TEST(test_cached_interpreter_fpu_faults_while_disabled);
     RUN_TEST(test_cached_interpreter_window_calls_and_faults_match_steps);
     RUN_TEST(test_cached_interpreter_loops_and_ccount_match_steps);
     RUN_TEST(test_cached_interpreter_breakpoint_inside_batch);

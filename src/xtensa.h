@@ -194,6 +194,10 @@ typedef enum {
 #define EXCCAUSE_DIVIDE_BY_ZERO     6
 #define EXCCAUSE_PRIVILEGED         8
 #define EXCCAUSE_LOAD_STORE_ALIGN   9
+#define EXCCAUSE_COPROCESSOR0_DISABLED 32 /* 33.. for coprocessors 1.. */
+
+/* Coprocessor numbers in CPENABLE. */
+#define XT_CP_FPU                   0
 
 /* DEBUGCAUSE bits implemented by BREAK and BREAK.N on LX6 and LX7. */
 #define XT_DEBUGCAUSE_BREAK         (1u << 3)
@@ -590,6 +594,12 @@ struct xtensa_cpu {
     /* Immutable core/SoC geometry. Kept cold so the classic predecode fast
      * path does not pay for target generality on every instruction. */
     const flexe_target_desc_t *target;
+
+    /* Raise CoprocessorNDisabled for coprocessors that CPENABLE turns off.
+     * An RTOS switches their registers lazily on that exception, so this is
+     * set whenever the guest runs its own scheduler. The host-side FreeRTOS
+     * stubs have no such handler and leave every coprocessor usable. */
+    bool coprocessor_faults;
 };
 
 /* Native execution caches its event horizon for the duration of a short JIT
@@ -739,6 +749,11 @@ int  xtensa_disasm(const xtensa_cpu_t *cpu, uint32_t addr, char *buf, int bufsiz
  * Exception/Interrupt support
  */
 void xtensa_raise_exception(xtensa_cpu_t *cpu, int cause, uint32_t fault_pc, uint32_t vaddr);
+
+/* Raise CoprocessorNDisabled for the lowest coprocessor in the mask `needed`
+ * that CPENABLE turns off. Returns false when the instruction may proceed. */
+bool xtensa_coprocessor_fault(xtensa_cpu_t *cpu, uint32_t needed,
+                              uint32_t fault_pc);
 void xtensa_check_interrupts(xtensa_cpu_t *cpu);
 void xtensa_flush_windows(xtensa_cpu_t *cpu);
 

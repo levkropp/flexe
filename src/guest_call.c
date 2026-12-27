@@ -111,6 +111,9 @@ int guest_call8(xtensa_cpu_t *cpu, uint32_t entry,
                      (GUEST_CALL_SENTINEL & 0x3FFFFFFFu));
     for (size_t i = 0; i < arg_count; i++)
         ar_write(cpu, 10 + (int)i, args[i]);
+    /* Every register is restored below, so the call must not enter the
+     * RTOS's lazy coprocessor switch, which would change their owner. */
+    cpu->cpenable = UINT32_MAX;
     cpu->pc = entry;
     cpu->running = true;
     cpu->halted = false;

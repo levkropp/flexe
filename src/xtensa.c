@@ -592,6 +592,18 @@ void xtensa_raise_exception(xtensa_cpu_t *cpu, int cause, uint32_t fault_pc, uin
 }
 
 static void synth_spill_window(xtensa_cpu_t *cpu, int widx);
+
+static inline bool fpu_disabled(const xtensa_cpu_t *cpu) {
+    return __builtin_expect((cpu->cpenable & (1u << XT_CP_FPU)) == 0u, 0) &&
+           cpu->coprocessor_faults;
+}
+
+/* Raise Coprocessor0Disabled for the 3-byte FPU instruction just fetched. */
+static inline bool fpu_fault(xtensa_cpu_t *cpu) {
+    return fpu_disabled(cpu) &&
+           xtensa_coprocessor_fault(cpu, 1u << XT_CP_FPU, cpu->pc - 3u);
+}
+
 extern int g_flexe_shadow_fill;
 static inline uint32_t phys_read(const xtensa_cpu_t *cpu, int widx, int reg);
 
@@ -2106,6 +2118,8 @@ void exec_qrst_registers(xtensa_cpu_t *cpu, uint32_t insn) {
         case 14: /* RUR: r=destination, s/t=user-register number */
             { int ur = (s << 4) | t;
               uint32_t value;
+              if ((ur == XT_UR_FCR || ur == XT_UR_FSR) && fpu_fault(cpu))
+                  return;
               switch (ur) {
               case XT_UR_EXPSTATE:  value = cpu->expstate; break;
               case XT_UR_THREADPTR: value = cpu->threadptr; break;
@@ -2121,6 +2135,8 @@ void exec_qrst_registers(xtensa_cpu_t *cpu, uint32_t insn) {
         case 15: /* WUR: t=source, r/s=user-register number */
             { int ur = (r << 4) | s;
               uint32_t value = ar_read(cpu, t);
+              if ((ur == XT_UR_FCR || ur == XT_UR_FSR) && fpu_fault(cpu))
+                  return;
               switch (ur) {
               case XT_UR_EXPSTATE:  cpu->expstate = value; break;
               case XT_UR_THREADPTR: cpu->threadptr = value; break;
@@ -2488,6 +2504,8 @@ bool exec_qrst(xtensa_cpu_t *cpu, uint32_t insn) {
         break;
 
     case 8: /* LSCX: indexed FP loads/stores */
+        if (fpu_fault(cpu))
+            break;
         switch (op2) {
         case 0: { /* LSX: fr[r] = mem32[ar[s] + ar[t]] */
             uint32_t addr = ar_read(cpu, s) + ar_read(cpu, t);
@@ -2534,11 +2552,13 @@ bool exec_qrst(xtensa_cpu_t *cpu, uint32_t insn) {
         break;
 
     case 10: /* FP0: FP arithmetic, conversions */
-        exec_fp0(cpu, insn);
+        if (!fpu_fault(cpu))
+            exec_fp0(cpu, insn);
         break;
 
     case 11: /* FP1: FP comparisons, conditional moves */
-        exec_fp1(cpu, insn);
+        if (!fpu_fault(cpu))
+            exec_fp1(cpu, insn);
         break;
 
     default:
@@ -3008,6 +3028,16 @@ void exec_b(xtensa_cpu_t *cpu, uint32_t insn) {
 }
 
 /* ===== MAC16 Helpers ===== */
+
+bool xtensa_coprocessor_fault(xtensa_cpu_t *cpu, uint32_t needed,
+                              uint32_t fault_pc) {
+    uint32_t missing = needed & ~cpu->cpenable;
+    if (__builtin_expect(missing == 0u || !cpu->coprocessor_faults, 1))
+        return false;
+    xtensa_raise_exception(cpu, EXCCAUSE_COPROCESSOR0_DISABLED +
+                                __builtin_ctz(missing), fault_pc, 0);
+    return true;
+}
 
 static inline int32_t mac16_half(uint32_t val, int hi) {
     return hi ? (int16_t)(val >> 16) : (int16_t)(val & 0xFFFF);
@@ -3494,6 +3524,8 @@ have_insn:
             } break;
         case 2: exec_lsai(cpu, insn); break;
         case 3: /* LSCI - FP loads/stores */
+            if (fpu_fault(cpu))
+                break;
             { int lr = XT_R(insn);
               int ls = XT_S(insn);
               int lt = XT_T(insn);
@@ -3738,6 +3770,7 @@ static inline bool exec_cached_qrst(xtensa_cpu_t *cpu, uint32_t insn,
     }
     if (op1 == 1 && op2 == 6) return false;
     if (op1 == 2 && op2 >= 12 && !ar_read(cpu, t)) return false;
+    if (op1 == 3 && op2 >= 14 && fpu_disabled(cpu)) return false; /* RUR/WUR */
     if (op1 == 3 && op2 <= 1) {
         unsigned sr = XT_SR_NUM(insn);
         if (op2 == 0) {
@@ -3877,8 +3910,12 @@ int xtensa_run_cached(xtensa_cpu_t *cpu, uint64_t *restrict local_cc,
             unsigned shift = s | ((XT_OP1(insn) & 1u) << 4);
             ar_write(cpu, r, (ar_read(cpu, t) >> shift) & ((1u << (XT_OP2(insn) + 1u)) - 1u)); break;
         }
-        case PD_FP0: exec_fp0(cpu, insn); break;
-        case PD_FP1: exec_fp1(cpu, insn); break;
+        case PD_FP0:
+            if (fpu_disabled(cpu)) goto cached_done;
+            exec_fp0(cpu, insn); break;
+        case PD_FP1:
+            if (fpu_disabled(cpu)) goto cached_done;
+            exec_fp1(cpu, insn); break;
         case PD_ALU:
             if (!exec_cached_qrst(cpu, insn, executed)) goto cached_done;
             if (XT_OP1(insn) == 0 && XT_OP2(insn) == 4 && r == 8) goto window_context_changed;
@@ -3912,6 +3949,7 @@ int xtensa_run_cached(xtensa_cpu_t *cpu, uint64_t *restrict local_cc,
             addr = ar_read(cpu, s) + (uint32_t)((int32_t)(r << 2) - 64);
             break;
         case PD_FP_MEMORY:
+            if (fpu_disabled(cpu)) goto cached_done;
             width = 4; fp_memory = true;
             if (XT_OP0(insn) == 0) {
                 store = XT_OP2(insn) >= 4; memory_reg = r;

@@ -2628,6 +2628,9 @@ static int jit_compile_insn(emit_t *e, xtensa_cpu_t *cpu, int wb4, uint32_t insn
             }
             case 14: { /* RUR: r=destination, s/t=user-register number */
                 int ur = (s << 4) | t;
+                if (cpu->coprocessor_faults &&
+                    (ur == XT_UR_FCR || ur == XT_UR_FSR))
+                    return 0; /* may raise Coprocessor0Disabled */
                 if (ur == XT_UR_EXPSTATE)
                     emit_load_cpu32(e, RAX, (int32_t)offsetof(xtensa_cpu_t, expstate));
                 else if (ur == XT_UR_THREADPTR)
@@ -2649,6 +2652,9 @@ static int jit_compile_insn(emit_t *e, xtensa_cpu_t *cpu, int wb4, uint32_t insn
             }
             case 15: { /* WUR: t=source, r/s=user-register number */
                 int ur = (r << 4) | s;
+                if (cpu->coprocessor_faults &&
+                    (ur == XT_UR_FCR || ur == XT_UR_FSR))
+                    return 0; /* may raise Coprocessor0Disabled */
                 ra_load_ar(e, ra,RAX, wb4, t);
                 if (ur == XT_UR_EXPSTATE)
                     emit_store_cpu32(e, RAX, (int32_t)offsetof(xtensa_cpu_t, expstate));

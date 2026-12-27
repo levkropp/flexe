@@ -279,6 +279,7 @@ static int session_build(flexe_session_t *s, bool preserve_flash)
     s->cpu[0].window_trace = cfg->window_trace;
     s->cpu[0].window_trace_active = cfg->window_trace;
     s->cpu[0].spill_verify = cfg->spill_verify;
+    s->cpu[0].coprocessor_faults = cfg->native_freertos != 0;
 
     /* ROM function stubs */
     s->rom = rom_stubs_create(&s->cpu[0]);
@@ -608,6 +609,7 @@ static int session_build(flexe_session_t *s, bool preserve_flash)
     s->cpu[1].window_trace = cfg->window_trace;
     s->cpu[1].window_trace_active = false;
     s->cpu[1].spill_verify = cfg->spill_verify;
+    s->cpu[1].coprocessor_faults = cfg->native_freertos != 0;
     memcpy(s->cpu[1].poll_spin_pc, s->cpu[0].poll_spin_pc,
            sizeof(s->cpu[1].poll_spin_pc));
     s->cpu[1].poll_spin_count = s->cpu[0].poll_spin_count;
@@ -1065,6 +1067,7 @@ static void session_reset_app_cpu(flexe_session_t *s)
     cpu->record_branch_targets = old.record_branch_targets;
     cpu->window_trace = old.window_trace;
     cpu->spill_verify = old.spill_verify;
+    cpu->coprocessor_faults = old.coprocessor_faults;
     memcpy(cpu->poll_spin_pc, old.poll_spin_pc,
            sizeof(cpu->poll_spin_pc));
     cpu->poll_spin_count = old.poll_spin_count;
