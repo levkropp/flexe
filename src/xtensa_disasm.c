@@ -928,8 +928,8 @@ int xtensa_disasm(const xtensa_cpu_t *cpu, uint32_t addr, char *buf, int bufsize
           switch (r) {
           case 0: EMIT("lsi\tf%d, a%d, %d", t, s, imm8 << 2); break;
           case 4: EMIT("ssi\tf%d, a%d, %d", t, s, imm8 << 2); break;
-          case 8: EMIT("lsiu\tf%d, a%d, %d", t, s, imm8 << 2); break;
-          case 12: EMIT("ssiu\tf%d, a%d, %d", t, s, imm8 << 2); break;
+          case 8: EMIT("lsip\tf%d, a%d, %d", t, s, imm8 << 2); break;
+          case 12: EMIT("ssip\tf%d, a%d, %d", t, s, imm8 << 2); break;
           default: EMIT("??lsci r=%d", r); break;
           }
         }

@@ -81,37 +81,38 @@ TEST(exec_lsi_ssi_roundtrip) {
     teardown(&cpu);
 }
 
-/* ===== LSIU (post-update) ===== */
+/* ===== LSIP / SSIP =====
+ * ESP32 and ESP32-S3 have the post-increment forms: the access uses the old
+ * base and the offset is added afterwards. The pre-increment LSIU/SSIU of
+ * older Xtensa FPUs share the encoding but exist on neither chip. */
 
-TEST(exec_lsiu_post_update) {
+TEST(exec_lsip_post_increment) {
     xtensa_cpu_t cpu; setup(&cpu);
-    /* LSIU f1, a5, 12: lr=8, ls=5, lt=1, imm8=3 (offset=3*4=12) */
-    put_insn3(&cpu, BASE, lsci(8, 5, 1, 3));
+    put_insn3(&cpu, BASE, 0x038513); /* lsip f1, a5, 12 */
     uint32_t addr = BASE + 0x100;
     ar_write(&cpu, 5, addr);
-    uint32_t bits = 0x41200000; /* 10.0f */
-    mem_write32(cpu.mem, addr + 12, bits);
+    mem_write32(cpu.mem, addr, 0x41200000u);      /* 10.0f */
+    mem_write32(cpu.mem, addr + 12, 0x3F800000u); /* must not be used */
     xtensa_step(&cpu);
     uint32_t result;
     memcpy(&result, &cpu.fr[1], 4);
-    ASSERT_EQ(result, bits);
-    ASSERT_EQ(ar_read(&cpu, 5), addr + 12); /* base updated */
+    ASSERT_EQ(result, 0x41200000u);
+    ASSERT_EQ(ar_read(&cpu, 5), addr + 12);
     teardown(&cpu);
 }
 
-/* ===== SSIU (post-update) ===== */
-
-TEST(exec_ssiu_post_update) {
+TEST(exec_ssip_post_increment) {
     xtensa_cpu_t cpu; setup(&cpu);
-    /* SSIU f1, a5, 4: lr=12, ls=5, lt=1, imm8=1 (offset=1*4=4) */
-    put_insn3(&cpu, BASE, lsci(12, 5, 1, 1));
+    put_insn3(&cpu, BASE, 0x01C513); /* ssip f1, a5, 4 */
     uint32_t addr = BASE + 0x100;
     ar_write(&cpu, 5, addr);
-    uint32_t bits = 0x40A00000; /* 5.0f */
+    mem_write32(cpu.mem, addr + 4, 0x12345678u);
+    uint32_t bits = 0x40A00000u; /* 5.0f */
     memcpy(&cpu.fr[1], &bits, 4);
     xtensa_step(&cpu);
-    ASSERT_EQ(mem_read32(cpu.mem, addr + 4), bits);
-    ASSERT_EQ(ar_read(&cpu, 5), addr + 4); /* base updated */
+    ASSERT_EQ(mem_read32(cpu.mem, addr), bits);
+    ASSERT_EQ(mem_read32(cpu.mem, addr + 4), 0x12345678u);
+    ASSERT_EQ(ar_read(&cpu, 5), addr + 4);
     teardown(&cpu);
 }
 
@@ -214,8 +215,8 @@ void run_fp_ldst_tests(void) {
     RUN_TEST(exec_lsi_basic);
     RUN_TEST(exec_ssi_basic);
     RUN_TEST(exec_lsi_ssi_roundtrip);
-    RUN_TEST(exec_lsiu_post_update);
-    RUN_TEST(exec_ssiu_post_update);
+    RUN_TEST(exec_lsip_post_increment);
+    RUN_TEST(exec_ssip_post_increment);
     RUN_TEST(exec_rur_fcr);
     RUN_TEST(exec_wur_fcr);
     RUN_TEST(exec_wur_fsr_rur_fsr);

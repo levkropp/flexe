@@ -877,7 +877,7 @@ static inline unsigned window_operand_need(const xtensa_cpu_t *cpu,
         if (r == 0x7) return s >> 2; /* cache address */
         return 0;
 
-    case 3: /* LSI/SSI/LSIU/SSIU: only the AR base is integer */
+    case 3: /* LSI/SSI/LSIP/SSIP: only the AR base is integer */
         return s >> 2;
 
     case 4: /* MAC16: r and the D operands name MRs, not ARs */
@@ -3467,14 +3467,14 @@ have_insn:
                   { uint32_t tmp; memcpy(&tmp, &cpu->fr[lt], 4);
                     mem_write32(cpu->mem, base + offset, tmp);
                   } break;
-              case 8: /* LSIU */
-                  { uint32_t tmp = mem_read32(cpu->mem, base + offset);
+              case 8: /* LSIP: post-increment, the access uses the old base */
+                  { uint32_t tmp = mem_read32(cpu->mem, base);
                     memcpy(&cpu->fr[lt], &tmp, 4);
                     ar_write(cpu, ls, base + offset);
                   } break;
-              case 12: /* SSIU */
+              case 12: /* SSIP */
                   { uint32_t tmp; memcpy(&tmp, &cpu->fr[lt], 4);
-                    mem_write32(cpu->mem, base + offset, tmp);
+                    mem_write32(cpu->mem, base, tmp);
                     ar_write(cpu, ls, base + offset);
                   } break;
               default: break;
@@ -3879,8 +3879,10 @@ int xtensa_run_cached(xtensa_cpu_t *cpu, uint64_t *restrict local_cc,
             } else {
                 if (r != 0 && r != 4 && r != 8 && r != 12) goto cached_done;
                 store = r == 4 || r == 12;
-                addr = ar_read(cpu, s) + ((uint32_t)XT_IMM8(insn) << 2);
-                update_base = r >= 8; updated_base = addr;
+                addr = ar_read(cpu, s);
+                updated_base = addr + ((uint32_t)XT_IMM8(insn) << 2);
+                update_base = r >= 8; /* LSIP/SSIP post-increment */
+                if (!update_base) addr = updated_base;
             }
             break;
         case PD_CALL: {
