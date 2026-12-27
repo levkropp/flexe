@@ -1680,6 +1680,20 @@ static uint32_t fp_to_u32(float val) {
     return (uint32_t)val;
 }
 
+/* A NaN result is the first NaN among the accumulator, FR[t] and FR[s], in
+ * that order, made quiet with its sign kept; an invalid operation on numbers
+ * gives 0x7FC00000. Measured on an ESP32-S3. Hosts choose differently. */
+static __attribute__((noinline, cold))
+float fp_select_nan(float first, float t, float s) {
+    float nan = isnan(first) ? first : isnan(t) ? t : s;
+    return bits_to_float(isnan(nan) ? float_to_bits(nan) | 0x00400000u
+                                    : 0x7FC00000u);
+}
+
+static inline float fp_result(float val, float first, float t, float s) {
+    return __builtin_expect(isnan(val), 0) ? fp_select_nan(first, t, s) : val;
+}
+
 static void exec_fp0(xtensa_cpu_t *cpu, uint32_t insn) {
     int op2 = XT_OP2(insn);
     int r = XT_R(insn);
@@ -1688,24 +1702,30 @@ static void exec_fp0(xtensa_cpu_t *cpu, uint32_t insn) {
 
     switch (op2) {
     case 0: /* ADD.S */
-        cpu->fr[r] = cpu->fr[s] + cpu->fr[t];
+        cpu->fr[r] = fp_result(cpu->fr[s] + cpu->fr[t],
+                               cpu->fr[t], cpu->fr[t], cpu->fr[s]);
         break;
     case 1: /* SUB.S */
-        cpu->fr[r] = cpu->fr[s] - cpu->fr[t];
+        cpu->fr[r] = fp_result(cpu->fr[s] - cpu->fr[t],
+                               cpu->fr[t], cpu->fr[t], cpu->fr[s]);
         break;
     case 2: /* MUL.S */
-        cpu->fr[r] = cpu->fr[s] * cpu->fr[t];
+        cpu->fr[r] = fp_result(cpu->fr[s] * cpu->fr[t],
+                               cpu->fr[t], cpu->fr[t], cpu->fr[s]);
         break;
     /* MADD.S/MSUB.S round once. Written as a * b + c, whether the host fuses
      * them depends on its compiler and ISA. */
     case 4: /* MADD.S */
-        cpu->fr[r] = fmaf(cpu->fr[s], cpu->fr[t], cpu->fr[r]);
+        cpu->fr[r] = fp_result(fmaf(cpu->fr[s], cpu->fr[t], cpu->fr[r]),
+                               cpu->fr[r], cpu->fr[t], cpu->fr[s]);
         break;
     case 5: /* MSUB.S */
-        cpu->fr[r] = fmaf(-cpu->fr[s], cpu->fr[t], cpu->fr[r]);
+        cpu->fr[r] = fp_result(fmaf(-cpu->fr[s], cpu->fr[t], cpu->fr[r]),
+                               cpu->fr[r], cpu->fr[t], cpu->fr[s]);
         break;
     case 6: /* MADDN.S: fused multiply-add, forced round-to-nearest */
-        cpu->fr[r] = fmaf(cpu->fr[s], cpu->fr[t], cpu->fr[r]);
+        cpu->fr[r] = fp_result(fmaf(cpu->fr[s], cpu->fr[t], cpu->fr[r]),
+                               cpu->fr[r], cpu->fr[t], cpu->fr[s]);
         break;
     case 7: /* DIVN.S: final marker in the collapsed divide sequence */
         break;

@@ -350,6 +350,38 @@ TEST(exec_madd_msub_round_once) {
     }
 }
 
+/* Which NaN an operation returns, measured on an ESP32-S3: the accumulator
+ * first, then FR[t], then FR[s], quieted and with its sign kept. */
+TEST(exec_nan_selection_matches_silicon) {
+    enum { ADD = 0x0A1230, SUB = 0x1A1230, MUL = 0x2A1230,
+           MADD = 0x4A1230, MSUB = 0x5A1230, MADDN = 0x6A1230 };
+    static const struct { uint32_t insn, acc, s, t, out; } cases[] = {
+        {ADD,   0,           0x7FC11111u, 0xFFC22222u, 0xFFC22222u},
+        {SUB,   0,           0xFFC00000u, 0x7FC00000u, 0x7FC00000u},
+        {MUL,   0,           0x7F833333u, 0x3F800000u, 0x7FC33333u},
+        {ADD,   0,           0x7F800000u, 0xFF800000u, 0x7FC00000u},
+        {MUL,   0,           0x00000000u, 0xFF800000u, 0x7FC00000u},
+        {MADD,  0x7FC11111u, 0x3F800000u, 0x7F833333u, 0x7FC11111u},
+        {MADD,  0x32D09E74u, 0x7F800001u, 0xFFA12345u, 0xFFE12345u},
+        {MADD,  0xFFA44444u, 0x00000000u, 0x7F800000u, 0xFFE44444u},
+        {MSUB,  0xCA4F5BDBu, 0x7FC00000u, 0xBF800000u, 0x7FC00000u},
+        {MSUB,  0x00000000u, 0xFFA12345u, 0xC828B067u, 0xFFE12345u},
+        {MADDN, 0x7FC11111u, 0x3F800000u, 0x7F833333u, 0x7FC11111u},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        xtensa_cpu_t cpu; setup(&cpu);
+        uint32_t result;
+        memcpy(&cpu.fr[1], &cases[i].acc, 4);
+        memcpy(&cpu.fr[2], &cases[i].s, 4);
+        memcpy(&cpu.fr[3], &cases[i].t, 4);
+        put_insn3(&cpu, BASE, cases[i].insn); /* op f1, f2, f3 */
+        xtensa_step(&cpu);
+        memcpy(&result, &cpu.fr[1], 4);
+        ASSERT_EQ(result, cases[i].out);
+        teardown(&cpu);
+    }
+}
+
 TEST(exec_trunc_s_scale) {
     xtensa_cpu_t cpu; setup(&cpu);
     set_fr(&cpu, 2, 3.75f);
@@ -712,6 +744,7 @@ void run_fp_arith_tests(void) {
     RUN_TEST(exec_round_s);
     RUN_TEST(exec_float_to_int_edges);
     RUN_TEST(exec_madd_msub_round_once);
+    RUN_TEST(exec_nan_selection_matches_silicon);
     RUN_TEST(exec_floor_s);
     RUN_TEST(exec_ceil_s);
     RUN_TEST(exec_ufloat_s);
