@@ -3943,6 +3943,67 @@ TEST(test_jit_retw_does_not_chain_into_live_loop) {
     teardown(&cpu);
 }
 
+/* A loop body may branch out of the loop and jump back into its middle, as
+ * libgcc's __divdf3 does. The block outside is chained to whatever was
+ * compiled at the re-entry PC while no loop was live, which runs through LEND;
+ * entering it natively ended the loop early and lost quotient bits. */
+TEST(test_jit_chain_back_into_live_loop_takes_back_edge) {
+    const uint32_t loop_pc = BASE + 1u; /* keeps LBEG in its own word */
+    const uint32_t lbeg = loop_pc + 3u;
+    const uint32_t reentry = lbeg + 5u;
+    const uint32_t lend = reentry + 4u;
+    const uint32_t done = lend + 2u;
+    const uint32_t outside = BASE + 0x40u;
+    xtensa_cpu_t c[2];
+
+    for (int use_jit = 0; use_jit < 2; use_jit++) {
+        xtensa_cpu_t *cpu = &c[use_jit];
+        setup(cpu);
+        put_insn3(cpu, loop_pc, 0x76u | (0x83u << 8) |
+                                ((lend - (loop_pc + 4u)) << 16)); /* LOOP a3 */
+        put_insn2(cpu, lbeg, narrow(0xB, 4, 4, 1)); /* ADDI.N a4, a4, 1 */
+        put_insn3(cpu, lbeg + 2u, 0x16u | (6u << 8) | /* BEQZ a6, outside */
+                                  ((outside - (lbeg + 6u)) << 12));
+        put_insn2(cpu, reentry, narrow(0xB, 5, 5, 1));      /* a5++ */
+        put_insn2(cpu, reentry + 2u, narrow(0xD, 15, 0, 3)); /* NOP.N */
+        put_insn2(cpu, lend, narrow(0xB, 7, 7, 1));         /* a7++ */
+        put_insn3(cpu, done, (0x3FFFFu << 6) | 6u);         /* J done */
+        put_insn2(cpu, outside, narrow(0xB, 8, 8, 1));      /* a8++ */
+        put_insn3(cpu, outside + 2u, /* J reentry */
+                  (((reentry - (outside + 6u)) & 0x3FFFFu) << 6) | 6u);
+
+        jit_state_t *jit = NULL;
+        if (use_jit) {
+            jit = jit_init();
+            ASSERT_TRUE(jit != NULL);
+            jit_install_hook(jit, cpu);
+            /* Compile both while no loop is live, so they chain. */
+            for (int i = 0; i < JIT_HOT_THRESHOLD + 1; i++) {
+                (void)jit_get_block(jit, cpu, reentry);
+                (void)jit_get_block(jit, cpu, outside);
+            }
+            ASSERT_TRUE(jit_get_block(jit, cpu, reentry) != NULL);
+            ASSERT_TRUE(jit_get_block(jit, cpu, outside) != NULL);
+        }
+        ar_write(cpu, 3, 100);
+        for (int r = 4; r <= 8; r++) ar_write(cpu, r, 0);
+        cpu->pc = loop_pc;
+        cpu->running = true;
+        cpu->_pc_written = 1;
+        xtensa_run(cpu, 2000);
+        if (jit) {
+            ASSERT_TRUE(jit_get_stats(jit)->insns_jitted > 0);
+            jit_destroy(jit);
+        }
+        ASSERT_EQ(ar_read(cpu, 4), 100);
+        ASSERT_EQ(ar_read(cpu, 5), 100);
+        ASSERT_EQ(ar_read(cpu, 7), 1);
+        ASSERT_EQ(ar_read(cpu, 8), 100);
+        ASSERT_EQ(cpu->lcount, 0);
+        teardown(cpu);
+    }
+}
+
 TEST(test_jit_retw_underflow_raises_guest_vector) {
     xtensa_cpu_t expected, actual;
     setup(&expected);
@@ -4219,6 +4280,7 @@ void run_jit_tests(void) {
     RUN_TEST(test_jit_retw_n_windowed);
     RUN_TEST(test_jit_retw_chains_to_runtime_caller);
     RUN_TEST(test_jit_retw_does_not_chain_into_live_loop);
+    RUN_TEST(test_jit_chain_back_into_live_loop_takes_back_edge);
     RUN_TEST(test_jit_retw_underflow_raises_guest_vector);
     RUN_TEST(test_jit_retw_tail_call_fallback);
     RUN_TEST(test_jit_entry_overflow_fallback);

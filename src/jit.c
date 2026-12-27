@@ -363,7 +363,7 @@ static void *jit_dynamic_chain_lookup(jit_state_t *jit, xtensa_cpu_t *cpu,
     /* Variant zero also covers a target before the live loop's LBEG. Do the
      * same rare cross-boundary rejection as jit_pc_hook before entering a
      * block that would otherwise run across LEND. */
-    if (cpu->lcount != 0u && cpu->lend > pc && cpu->lend < block->end_pc)
+    if (cpu->lcount != 0u && cpu->lend > pc && cpu->lend <= block->end_pc)
         return NULL;
     return block->chain_entry;
 }
@@ -2493,6 +2493,11 @@ static int jit_compile_insn(emit_t *e, xtensa_cpu_t *cpu, int wb4, uint32_t insn
                 if (field.write_mask != UINT32_MAX)
                     emit_and_reg32_imm32(e, RAX, field.write_mask);
                 emit_store_cpu32(e, RAX, field.offset);
+                /* This may start a loop; successors must be chosen under it.
+                 * A block inside a loop never chains out. */
+                if (jit->cur_lv == 0u && (sr_num == XT_SR_LBEG ||
+                    sr_num == XT_SR_LEND || sr_num == XT_SR_LCOUNT))
+                    emit_native_chain_barrier(e);
                 return 1;
             }
             case 2: { /* SEXT: ar = sign_extend(as, t+8) */
@@ -3760,6 +3765,7 @@ static jit_block_fn jit_compile_block(jit_state_t *jit, xtensa_cpu_t *cpu,
     /* Chain entry point: chained blocks jump here (stack already has
      * callee-saved regs, REG_CPU=cpu, REG_MEM=mem, and the guest-instruction
      * accumulator carries all predecessor work). */
+    int c_entry = emit_jmp_rel32(&e); /* the dispatcher checked the limit */
     emit_fwd_barrier(&e);   /* chained blocks enter here */
     uint8_t *chain_entry = e.ptr;
 
@@ -3767,11 +3773,12 @@ static jit_block_fn jit_compile_block(jit_state_t *jit, xtensa_cpu_t *cpu,
      * horizon. Check the next whole block before any of its entry guards:
      * the register-window collision guard below can itself take a precise
      * guest exception, so placing the cap after it let that instruction run
-     * one step beyond the caller's batch. Direct entries which do not fit
-     * return zero and are retried by the interpreter. */
+     * one step beyond the caller's batch. */
     int entry_cap_ok = emit_acc_cap_jcc(&e, (unsigned)scan->count);
     emit_jmp_to_epilogue(&e, jit);
     emit_patch_rel32(&e, entry_cap_ok);
+    emit_patch_rel32(&e, c_entry);
+    emit_fwd_barrier(&e);
 
     /* Native blocks address the physical AR file directly, so they must test
      * register-window collisions before touching an aliased high register.
@@ -4508,9 +4515,10 @@ static int jit_pc_hook(xtensa_cpu_t *cpu, uint32_t pc, void *ctx) {
          * whose LEND falls inside it -- both are variant 1. Rare enough to
          * be worth an interpreter round-trip rather than a third slot, and
          * it costs one predicted-not-taken test on lcount, which is zero
-         * whenever no loop is running. */
+         * whenever no loop is running. An unbounded block may not even end at
+         * LEND: only a bounded one takes the back-edge there. */
         if (__builtin_expect(cpu->lcount != 0, 0) &&
-            cpu->lend > pc && cpu->lend < b->end_pc) {
+            cpu->lend > pc && cpu->lend < b->end_pc + (lv ? 0u : 1u)) {
             fn = NULL;
             jit->stats.loop_bound_rejects++;
         } else
@@ -4525,7 +4533,20 @@ static int jit_pc_hook(xtensa_cpu_t *cpu, uint32_t pc, void *ctx) {
     }
 
     if (fn) {
-        cpu->jit_chain_limit = jit_chain_limit(cpu);
+        /* A block which does not fit is left to the interpreter. */
+        if (!b) b = known ? known : jit_lookup(jit, pc, wb, lv);
+        uint32_t limit = jit_chain_limit(cpu);
+        if (!b || b->guest_insns > limit) fn = NULL;
+
+        /* Code outside a zero-overhead loop can branch back into its body
+         * while the loop is live: libgcc's __divdf3 does. A chain would enter
+         * the unbounded variant there and run through LEND without taking the
+         * back-edge, so run this block alone and select each successor here.
+         * LCOUNT is rarely nonzero outside a loop body. */
+        cpu->jit_chain_limit = lv == 0u && cpu->lcount != 0u ? 0u : limit;
+    }
+
+    if (fn) {
         jit->execution_depth++;
         int block_insns = __builtin_expect(jit->verify, 0)
                         ? jit_run_block_verified(jit, cpu, pc, fn)
